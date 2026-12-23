@@ -178,13 +178,13 @@ export class ParticleSystem {
     this.spawnSprite('rageFlame', pos, { startScale: 1.1, endScale: 2.0, life: 0.36, additive: true, opacity: 0.78, vel: new THREE.Vector3(0, 1.6, 0) });
   }
 
-  spawnShockwave(pos, maxRadius = 6.0, colorHex = 0xc9a068, duration = 0.36) {
-    this.spawnDust(pos.clone().add(new THREE.Vector3(0, 0.4, 0)), maxRadius * 0.55);
-    const geo = new THREE.RingGeometry(0.65, 1.0, 32);
+  spawnShockwave(pos, maxRadius = 6.0, colorHex = 0xc9a068, duration = 0.34) {
+    this.spawnDust(pos.clone().add(new THREE.Vector3(0, 0.25, 0)), Math.min(1.6, maxRadius * 0.26));
+    const geo = new THREE.RingGeometry(0.84, 1.0, 40);
     const mat = new THREE.MeshBasicMaterial({
       color: colorHex,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.46,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
       depthWrite: false,

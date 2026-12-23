@@ -18,6 +18,8 @@ const screenBloodLayer = document.getElementById('screen-blood-layer');
 const levelSelectOverlay = document.getElementById('level-select-overlay');
 const levelSelectBtn = document.getElementById('level-select-btn');
 const levelBackBtn = document.getElementById('level-back-btn');
+const endlessSelectOverlay = document.getElementById('endless-select-overlay');
+const endlessBackBtn = document.getElementById('endless-back-btn');
 const controlsToggleBtn = document.getElementById('controls-toggle-btn');
 const briefingOverlay = document.getElementById('briefing-overlay');
 const briefingBackBtn = document.getElementById('briefing-back-btn');
@@ -29,6 +31,8 @@ const pauseLevelsBtn = document.getElementById('pause-levels-btn');
 const pauseBriefingBtn = document.getElementById('pause-briefing-btn');
 const pauseDmgNumsBtn = document.getElementById('pause-dmg-nums-btn');
 const pauseDmgNumsPill = document.getElementById('pause-dmg-nums-pill');
+const pauseNotifsBtn = document.getElementById('pause-notifs-btn');
+const pauseNotifsPill = document.getElementById('pause-notifs-pill');
 const pauseMenuBtn = document.getElementById('pause-menu-btn');
 const menuBtn = document.getElementById('menu-btn');
 const endLevelBtn = document.getElementById('end-level-btn');
@@ -56,6 +60,51 @@ function setHideDamageNumbers(val) {
   syncDamageNumbersUI();
 }
 syncDamageNumbersUI();
+
+// User setting: In-game text notifications & callouts (persisted in localStorage, DEFAULT OFF)
+const TEXT_NOTIFS_STORAGE_KEY = 'wolf_slayer_text_notifications';
+let showTextNotifications = false;
+try {
+  showTextNotifications = localStorage.getItem(TEXT_NOTIFS_STORAGE_KEY) === '1';
+} catch (_) {}
+function syncTextNotificationsUI() {
+  if (!pauseNotifsPill) return;
+  pauseNotifsPill.textContent = showTextNotifications ? 'ON' : 'OFF';
+  pauseNotifsPill.classList.toggle('on', showTextNotifications);
+  pauseNotifsPill.classList.toggle('off', !showTextNotifications);
+}
+function setShowTextNotifications(val) {
+  showTextNotifications = Boolean(val);
+  try { localStorage.setItem(TEXT_NOTIFS_STORAGE_KEY, showTextNotifications ? '1' : '0'); } catch (_) {}
+  syncTextNotificationsUI();
+  if (!showTextNotifications) {
+    if (areaCard) areaCard.classList.add('hidden');
+    if (execPrompt) execPrompt.classList.add('hidden');
+    if (swordStatusPill) swordStatusPill.classList.add('hidden');
+    if (cachePill) cachePill.classList.add('hidden');
+    if (floatingLayer) {
+      Array.from(floatingLayer.children).forEach((el) => {
+        if (el.classList.contains('callout') || el.classList.contains('rage')) el.remove();
+      });
+    }
+  }
+}
+function spawnCallout(pos, text, cls = 'callout') {
+  if (!showTextNotifications) return;
+  floatingText.spawn(pos, text, cls);
+}
+syncTextNotificationsUI();
+
+function getGroundMaterial(pos) {
+  if (currentArea === 1) return 'grass';
+  if (currentArea === 2) return 'stone';
+  if (currentArea === 3) return 'metal';
+  if (currentArea === 4) {
+    if (pos.z < -24) return 'grass';
+    return Math.abs(pos.x) <= 5.4 ? 'stone' : 'dirt';
+  }
+  return 'stone';
+}
 const hud = document.getElementById('hud');
 const titleOverlay = document.getElementById('title-overlay');
 const endOverlay = document.getElementById('end-overlay');
@@ -167,6 +216,7 @@ let playMode = 'campaign'; // campaign | endless
 let currentArea = 1;       // 1 = Forest, 2 = Military Base, 3 = Inner Sanctum (Reaper)
 let areaWave = 1;          // 1..2 per area in campaign, or 1..inf in endless
 let endlessWave = 1;
+let endlessLockedArea = 4;
 let areaCardTimer = 0;
 let waveClearDelay = 0;
 
@@ -248,10 +298,17 @@ const player = {
   attackTimer: 0,
   attackDuration: 0,
   attackHitSet: new Set(),
+  vy: 0,
+  grounded: true,
+  footstepTimer: 0,
   comboStep: 0,
+  heavyComboStep: 0,
   comboWindow: 0,
   queuedLight: false,
   queuedHeavy: false,
+  launchHeld: false,
+  launchHoldTime: 0,
+  launchFollowed: false,
   lastLaunchTime: -10,
   dashTimer: 0,
   dashCooldown: 0,
@@ -451,7 +508,7 @@ async function initAssets() {
 // ============================================================
 // ENEMY SPAWNING (Ninja, G11 Guard, Rocket Heavy Guard, Codename: Reaper)
 // ============================================================
-function spawnEnemy(archetype, angle, dist) {
+function spawnEnemy(archetype, angle, dist, explicitPos = null, startAggroed = true) {
   // archetype: 'ninja' | 'guard_g11' | 'guard_rocket' | 'sniper' | 'cyber_hound' | 'reaper_boss' | 'reaper_elite'
   const assetKey =
     archetype === 'ninja' ? 'ninja' :
@@ -544,8 +601,10 @@ function spawnEnemy(archetype, angle, dist) {
   telegraphMesh.position.set(0, cfg.targetH + 0.25, 0);
   root.add(telegraphMesh);
 
-  const px = Math.cos(angle) * dist;
-  const pz = Math.sin(angle) * dist;
+  const rawPos = explicitPos ? new THREE.Vector3(explicitPos.x, 0, explicitPos.z) : new THREE.Vector3(Math.cos(angle) * dist, 0, Math.sin(angle) * dist);
+  areaManager.constrainPosition(rawPos, 0.9);
+  const px = rawPos.x;
+  const pz = rawPos.z;
   root.position.set(px, 0, pz);
   scene.add(root);
 
@@ -587,6 +646,7 @@ function spawnEnemy(archetype, angle, dist) {
     curAnimLoop: true,
     severedBones: [],
     bloodStainCount: 0,
+    aggroed: startAggroed,
   };
   initEnemyPhysics(enemy);
   playEnemyAnim(enemy, 'Idle', true);
@@ -649,6 +709,11 @@ function playEnemyAnim(e, name, loop = true, fade = 0.14) {
 // AREA & WAVE DIRECTOR (3-AREA CAMPAIGN + SLAYER ENDLESS MODE)
 // ============================================================
 function showAreaTitleCard(sector, title, sub, duration = 2.8) {
+  if (!showTextNotifications) {
+    areaCard.classList.add('hidden');
+    areaCardTimer = 0;
+    return;
+  }
   areaCardSector.textContent = sector;
   areaCardTitle.textContent = title;
   areaCardSub.textContent = sub;
@@ -666,20 +731,35 @@ function enterArea(areaNum) {
   lockedEnemy = null;
 
   areaManager.loadArea(areaNum);
-  player.pos.set(0, 0, 8);
+  const sp = areaManager.getPlayerSpawn();
+  player.pos.set(sp.x, sp.y, sp.z);
   player.vel.set(0, 0, 0);
-  player.yaw = Math.PI;
-  if (areaNum > 1) player.hp = Math.min(player.maxHp, player.hp + 35);
+  player.vy = 0;
+  player.grounded = true;
+  player.yaw = sp.yaw;
+  if (areaNum > 1 && areaNum !== 4) player.hp = Math.min(player.maxHp, player.hp + 35);
 
-  if (areaNum === 1) {
+  if (areaNum === 4) {
+    areaHudLabel.textContent = 'STAGE 01: BURNING TOWN';
+    showAreaTitleCard('STAGE 01', 'BURNING TOWN', 'LINEAR ASSAULT // ASHEN VILLAGE TO FOREST', 3.0);
+    sound.playMusic('burning_town');
+    sound.playAmbience('burning_town');
+  } else if (areaNum === 1) {
     areaHudLabel.textContent = 'AREA 1: FOREST';
     showAreaTitleCard('SECTOR 01', 'MISTWOOD FOREST', 'HOSTILES: KUNOICHI NINJAS');
+    sound.playMusic('forest');
+    sound.playAmbience('forest');
   } else if (areaNum === 2) {
     areaHudLabel.textContent = 'AREA 2: MILITARY BASE';
     showAreaTitleCard('SECTOR 02', 'MILITARY COMPOUND', 'HOSTILES: SPEC-OPS GUARDS // SNIPERS // CYBER HOUNDS');
+    sound.playMusic('base');
+    sound.playAmbience('base');
   } else {
     areaHudLabel.textContent = 'AREA 3: INNER SANCTUM';
     showAreaTitleCard('SECTOR 03 // FINAL TARGET', 'CODENAME: REAPER', 'BOSS ENGAGEMENT — FULL ASSAULT DIVISION', 3.4);
+    sound.playMusic('reaper');
+    sound.playAmbience('reaper');
+    sound.playSting('reaper_intro');
   }
   spawnCurrentWave();
 }
@@ -687,7 +767,14 @@ function enterArea(areaNum) {
 function spawnCurrentWave() {
   const list = [];
   if (playMode === 'campaign') {
-    if (currentArea === 1) {
+    if (currentArea === 4) {
+      waveLabel.textContent = 'TOWN TO FOREST';
+      const encounters = areaManager.getBurningTownEncounters();
+      for (const enc of encounters) {
+        spawnEnemy(enc.arch, 0, 0, { x: enc.x, z: enc.z }, enc.zone === 1);
+      }
+      return;
+    } else if (currentArea === 1) {
       waveLabel.textContent = `WAVE ${areaWave}/2`;
       const cnt = areaWave === 1 ? 4 : 6;
       for (let i = 0; i < cnt; i++) list.push('ninja');
@@ -703,17 +790,13 @@ function spawnCurrentWave() {
       list.push('reaper_boss', 'ninja', 'guard_g11', 'sniper', 'cyber_hound', 'guard_rocket');
     }
   } else {
-    // SLAYER ENDLESS MODE: Cycles through Forest -> Military Base -> Inner Sanctum every 2 waves!
-    const targetArea = ((Math.floor((endlessWave - 1) / 2)) % 3) + 1;
-    if (targetArea !== currentArea) {
-      currentArea = targetArea;
-      areaManager.loadArea(currentArea);
-      const names = ['', 'MISTWOOD FOREST', 'MILITARY COMPOUND', 'INNER SANCTUM'];
-      areaHudLabel.textContent = `ENDLESS: ${names[currentArea]}`;
-      showAreaTitleCard(`SLAYER ENDLESS // WAVE ${endlessWave}`, names[currentArea], 'ALL HOSTILE UNITS DEPLOYING', 2.2);
-    } else {
-      const names = ['', 'FOREST', 'BASE', 'SANCTUM'];
-      areaHudLabel.textContent = `ENDLESS: ${names[currentArea]}`;
+    // SLAYER ENDLESS MODE: Stay locked on the chosen map without ever changing areas or restarting music!
+    currentArea = endlessLockedArea;
+    const names = { 1: 'MISTWOOD FOREST', 2: 'MILITARY BASE', 3: 'INNER SANCTUM', 4: 'BURNING TOWN' };
+    const shortNames = { 1: 'FOREST', 2: 'BASE', 3: 'SANCTUM', 4: 'BURNING TOWN' };
+    areaHudLabel.textContent = `ENDLESS: ${shortNames[currentArea] || 'ARENA'}`;
+    if (endlessWave === 1) {
+      showAreaTitleCard(`SLAYER ENDLESS // WAVE 1`, names[currentArea] || 'ARENA', 'LOCKED MAP // NONSTOP WAVES', 2.2);
     }
     waveLabel.textContent = `WAVE ${endlessWave}`;
     const nNinjas = 2 + Math.floor(endlessWave * 0.5);
@@ -725,11 +808,21 @@ function spawnCurrentWave() {
     if (endlessWave % 2 === 0) list.push('reaper_elite');
   }
 
-  list.forEach((arch, idx) => {
-    const a = (idx / list.length) * Math.PI * 2 + Math.random() * 0.3;
-    const d = arch === 'reaper_boss' ? 14 : 13 + Math.random() * 8;
-    spawnEnemy(arch, a, d);
-  });
+  if (areaManager.isLinear) {
+    list.forEach((arch, idx) => {
+      const zOff = (idx % 2 === 0 ? -1 : 1) * (10 + (idx % 4) * 3.5);
+      const sz = THREE.MathUtils.clamp(player.pos.z + zOff, -54, 50);
+      const hw = Math.max(2.5, areaManager.getCorridorHalfWidth(sz) - 2.2);
+      const sx = ((idx * 3.7) % (hw * 2)) - hw;
+      spawnEnemy(arch, 0, 0, { x: sx, z: sz }, true);
+    });
+  } else {
+    list.forEach((arch, idx) => {
+      const a = (idx / list.length) * Math.PI * 2 + Math.random() * 0.3;
+      const d = arch === 'reaper_boss' ? 14 : 13 + Math.random() * 8;
+      spawnEnemy(arch, a, d);
+    });
+  }
 }
 
 // ============================================================
@@ -931,6 +1024,21 @@ function triggerExecute() {
   return startExecution(target);
 }
 
+function triggerJump() {
+  if (gameMode !== 'playing' || player.exec) return;
+  sound.unlock();
+  if (!player.grounded) return;
+  player.vy = 12.4;
+  player.grounded = false;
+  player.pos.y = Math.max(player.pos.y, 0.06);
+  player.attackType = null;
+  player.dashTimer = 0;
+  wolfVisual.position.y = 0;
+  wolfVisual.rotation.set(0, 0, 0);
+  particles.spawnDust(player.pos, 1.1);
+  sound.playDodge(false);
+}
+
 function triggerLightAttack() {
   if (gameMode !== 'playing' || player.exec) return;
   sound.unlock();
@@ -941,6 +1049,15 @@ function triggerLightAttack() {
       player.queuedLight = true; return;
     }
     startAttack('feral', 0.28);
+    sound.playSlash(2, player.rageActive);
+    return;
+  }
+  if (!player.grounded && player.pos.y > 0.25) {
+    if (player.attackType && player.attackTimer < player.attackDuration * 0.55) {
+      player.queuedLight = true; return;
+    }
+    player.vy = Math.max(player.vy, 3.2);
+    startAttack('air_slash', 0.30);
     sound.playSlash(2, player.rageActive);
     return;
   }
@@ -958,20 +1075,37 @@ function triggerHeavyAttack() {
   if (gameMode !== 'playing' || player.exec) return;
   sound.unlock();
   if (thrownSword.state !== 'held') { triggerSwordThrowOrRecall(); return; }
-  const execTarget = findExecutableEnemy();
-  if (execTarget) { startExecution(execTarget); return; }
-  if (player.attackType && player.attackTimer < player.attackDuration * 0.62) {
+  if (player.heavyComboStep === 0 || player.comboWindow <= 0) {
+    const execTarget = findExecutableEnemy();
+    if (execTarget) { startExecution(execTarget); return; }
+  }
+  if (player.attackType && player.attackTimer < player.attackDuration * 0.58) {
     player.queuedHeavy = true; return;
   }
-  const hasAirborne = enemies.some((e) => e.state !== 'dead' && e.pos.y > 0.7 && e.pos.distanceTo(player.pos) < 8);
-  if (hasAirborne || (elapsed - player.lastLaunchTime < 1.15)) {
-    startAttack('slam', 0.52);
-    sound.playHeavySlash(true);
-  } else {
-    startAttack('launcher', 0.44);
-    player.lastLaunchTime = elapsed;
-    sound.playHeavySlash(false);
+  const nextHeavy = (player.comboWindow > 0 && player.heavyComboStep > 0) ? (player.heavyComboStep % 3) + 1 : 1;
+  player.heavyComboStep = nextHeavy;
+  const durations = { 1: 0.46, 2: 0.44, 3: 0.54 };
+  startAttack('heavy' + nextHeavy, durations[nextHeavy]);
+  sound.playHeavySlash(nextHeavy === 1 || nextHeavy === 3);
+}
+
+function triggerLaunchPress() {
+  if (gameMode !== 'playing' || player.exec) return;
+  sound.unlock();
+  if (thrownSword.state !== 'held') { triggerSwordThrowOrRecall(); return; }
+  player.launchHeld = true;
+  player.launchHoldTime = 0;
+  player.launchFollowed = false;
+  if (player.attackType && player.attackTimer < player.attackDuration * 0.45 && player.attackType !== 'launcher') {
+    return;
   }
+  startAttack('launcher', 0.44);
+  player.lastLaunchTime = elapsed;
+  sound.playHeavySlash(false);
+}
+
+function triggerLaunchRelease() {
+  player.launchHeld = false;
 }
 
 function startAttack(type, duration) {
@@ -1038,7 +1172,7 @@ function triggerDodge() {
     addStyle(240, 'perfect_dodge');
     score += 350;
     sound.playDodge(true);
-    floatingText.spawn(player.pos.clone().add(new THREE.Vector3(0, 1.8, 0)), 'PERFECT DODGE!', 'callout');
+    spawnCallout(player.pos.clone().add(new THREE.Vector3(0, 1.8, 0)), 'PERFECT DODGE!', 'callout');
     flashScreen('perfect-dodge', 380);
   } else {
     sound.playDodge(false);
@@ -1067,7 +1201,7 @@ function triggerSwordThrowOrRecall() {
     thrownSword.tickTimer = 0;
     thrownSword.hitSet.clear();
     thrownSword.state = 'outbound';
-    swordStatusPill.classList.remove('hidden');
+    if (showTextNotifications) swordStatusPill.classList.remove('hidden');
     if (wolfAnimator) wolfAnimator.triggerThrow();
     sound.playThrow(false);
     particles.spawnDust(worldPos, 1.4);
@@ -1075,7 +1209,7 @@ function triggerSwordThrowOrRecall() {
     thrownSword.state = 'returning';
     thrownSword.hitSet.clear();
     sound.playThrow(true);
-    floatingText.spawn(thrownSword.pos.clone().add(new THREE.Vector3(0, 0.9, 0)), 'RECALL!', 'callout');
+    spawnCallout(thrownSword.pos.clone().add(new THREE.Vector3(0, 0.9, 0)), 'RECALL!', 'callout');
   }
 }
 
@@ -1091,7 +1225,7 @@ function triggerWolfRage() {
   screenFx.classList.add('rage-active');
   particles.spawnShockwave(player.pos, 9.0, 0xb52b2b, 0.45);
   particles.spawnRageFlame(player.pos.clone().add(new THREE.Vector3(0, 1.1, 0)));
-  floatingText.spawn(player.pos.clone().add(new THREE.Vector3(0, 2.0, 0)), 'WOLF RAGE!', 'rage');
+  spawnCallout(player.pos.clone().add(new THREE.Vector3(0, 2.0, 0)), 'WOLF RAGE!', 'rage');
   addStyle(180, 'rage_burst');
   for (const e of enemies) {
     if (e.state !== 'dead' && e.pos.distanceTo(player.pos) < 8.5) {
@@ -1124,7 +1258,7 @@ function damageEnemy(e, baseDmg, knockback, launchVy, moveTag, isHeavy = false) 
   const dmg = Math.round(baseDmg * rageMult * cacheMult * airBonus * (0.94 + Math.random() * 0.12));
 
   e.hp -= dmg;
-  e.hitFlash = 0.14;
+  e.hitFlash = 0.075;
 
   if (player.rageActive) player.hp = Math.min(player.maxHp, player.hp + 4);
   else player.rage = Math.min(100, player.rage + (isHeavy ? 8 : 5));
@@ -1163,7 +1297,7 @@ function damageEnemy(e, baseDmg, knockback, launchVy, moveTag, isHeavy = false) 
   gore.addCharacterBloodStain(e, hitPt);
   gore.spawnBloodSpray(hitPt, push, isHeavy ? 14 : 7, isHeavy ? 6.5 : 4.2);
   gore.addGroundBlood(e.pos.x + (Math.random() - 0.5) * 0.5, e.pos.z + (Math.random() - 0.5) * 0.5, isHeavy ? 1.15 : 0.72);
-  if (player.pos.distanceTo(e.pos) < 6.0) gore.addScreenBlood(isHeavy ? 1.0 : 0.55, false);
+  if (player.pos.distanceTo(e.pos) < 6.0) gore.addScreenBlood(isHeavy ? 0.45 : 0.25, false);
   // Heavy sword hits can sever a limb mid-combat (no decapitation/severed text banner!)
   if (isHeavy && e.hp > 0 && Math.random() < 0.55) {
     gore.dismember(e, push, Math.random() < 0.5 ? 'armR' : 'armL');
@@ -1265,6 +1399,7 @@ window.addEventListener('keydown', (e) => {
       else resumeGame();
     } else if (gameMode === 'title') {
       if (!levelSelectOverlay.classList.contains('hidden')) openMainMenu();
+      else if (endlessSelectOverlay && !endlessSelectOverlay.classList.contains('hidden')) openMainMenu();
       else if (!briefingOverlay.classList.contains('hidden')) closeBriefing();
     }
     return;
@@ -1272,13 +1407,18 @@ window.addEventListener('keydown', (e) => {
   if (gameMode !== 'playing') return;
   if (e.code === 'KeyJ') triggerLightAttack();
   else if (e.code === 'KeyK') triggerHeavyAttack();
-  else if (e.code === 'Space' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') { e.preventDefault(); triggerDodge(); }
+  else if ((e.code === 'KeyL' || e.code === 'KeyV') && !e.repeat) triggerLaunchPress();
+  else if (e.code === 'Space' && !e.repeat) { e.preventDefault(); triggerJump(); }
+  else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'KeyC') { e.preventDefault(); triggerDodge(); }
   else if (e.code === 'KeyE') triggerSwordThrowOrRecall();
   else if (e.code === 'KeyF') { if (!triggerExecute()) triggerSwordThrowOrRecall(); }
   else if (e.code === 'KeyR') triggerWolfRage();
   else if (e.code === 'Tab' || e.code === 'KeyQ') { e.preventDefault(); toggleLockOn(); }
 });
-window.addEventListener('keyup', (e) => { keys[e.code] = false; });
+window.addEventListener('keyup', (e) => {
+  keys[e.code] = false;
+  if (e.code === 'KeyL' || e.code === 'KeyV') triggerLaunchRelease();
+});
 
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 canvas.addEventListener('mousedown', (e) => {
@@ -1327,8 +1467,14 @@ if (isTouchDevice) {
     const rel = () => el.classList.remove('pressed');
     el.addEventListener('touchend', rel); el.addEventListener('touchcancel', rel);
   };
-  bt('btn-light', triggerLightAttack); bt('btn-heavy', triggerHeavyAttack); bt('btn-dodge', triggerDodge);
-  bt('btn-throw', triggerSwordThrowOrRecall); bt('btn-rage', triggerWolfRage); bt('btn-lock', toggleLockOn);
+  bt('btn-light', triggerLightAttack); bt('btn-heavy', triggerHeavyAttack); bt('btn-jump', triggerJump);
+  bt('btn-dodge', triggerDodge); bt('btn-throw', triggerSwordThrowOrRecall); bt('btn-rage', triggerWolfRage); bt('btn-lock', toggleLockOn);
+  const launchBtn = document.getElementById('btn-launch');
+  if (launchBtn) {
+    launchBtn.addEventListener('touchstart', (e) => { e.preventDefault(); e.stopPropagation(); launchBtn.classList.add('pressed'); triggerLaunchPress(); }, { passive: false });
+    const relL = () => { launchBtn.classList.remove('pressed'); triggerLaunchRelease(); };
+    launchBtn.addEventListener('touchend', relL); launchBtn.addEventListener('touchcancel', relL);
+  }
 }
 
 muteBtn.addEventListener('click', (e) => {
@@ -1339,14 +1485,28 @@ muteBtn.addEventListener('click', (e) => {
 function hideAllMenuScreens() {
   titleOverlay.classList.add('hidden');
   levelSelectOverlay.classList.add('hidden');
+  if (endlessSelectOverlay) { endlessSelectOverlay.classList.add('hidden'); endlessSelectOverlay.classList.remove('active'); }
   pauseOverlay.classList.add('hidden');
   briefingOverlay.classList.add('hidden');
   endOverlay.classList.add('hidden');
 }
 
+function openEndlessSelect() {
+  gameMode = 'title';
+  activeMenuView = 'level_select';
+  hideAllMenuScreens();
+  hud.classList.add('hidden');
+  touchHud.classList.add('hidden');
+  if (endlessSelectOverlay) { endlessSelectOverlay.classList.remove('hidden'); endlessSelectOverlay.classList.add('active'); }
+  sound.playMusic('menu');
+  sound.playAmbience(null);
+}
+
 function openMainMenu() {
   gameMode = 'title';
   activeMenuView = 'title';
+  sound.playMusic('menu');
+  sound.playAmbience(null);
   customShowcaseCam = null;
   if (document.pointerLockElement === canvas && document.exitPointerLock) document.exitPointerLock();
   hud.classList.add('hidden');
@@ -1385,6 +1545,7 @@ function closeBriefing() {
 
 function pauseGame() {
   if (gameMode !== 'playing') return;
+  sound.playSting('pause');
   gameMode = 'paused';
   if (document.pointerLockElement === canvas && document.exitPointerLock) document.exitPointerLock();
   hud.classList.add('hidden');
@@ -1422,7 +1583,7 @@ function startNewRun(mode, startArea = 1) {
   player.hp = player.maxHp;
   player.rage = 0; player.rageActive = false; player.rageTimer = 0;
   player.cacheTimer = 0;
-  player.attackType = null; player.comboStep = 0; player.dashTimer = 0; player.exec = null; player.dashCooldown = 0; player.invulnTimer = 0.5;
+  player.attackType = null; player.comboStep = 0; player.heavyComboStep = 0; player.vy = 0; player.grounded = true; player.footstepTimer = 0; player.launchHeld = false; player.launchFollowed = false; player.dashTimer = 0; player.exec = null; player.dashCooldown = 0; player.invulnTimer = 0.5;
   camYaw = 0; camPitch = 0.33;
   score = 0; kills = 0; comboHits = 0; maxCombo = 0; stylePoints = 0; maxStyleIdx = 0;
   endlessWave = 1; waveClearDelay = 0;
@@ -1432,18 +1593,24 @@ function startNewRun(mode, startArea = 1) {
 
   if (mode === 'campaign') enterArea(startArea);
   else {
-    currentArea = 0; // force area load
+    endlessLockedArea = startArea || endlessLockedArea || 4;
+    currentArea = endlessLockedArea;
     for (const e of enemies) scene.remove(e.root);
     enemies.length = 0; clearProjectiles(); gore.clearAll();
-    player.pos.set(0, 0, 8); player.yaw = Math.PI;
+    areaManager.loadArea(currentArea);
+    const sp = areaManager.getPlayerSpawn();
+    player.pos.set(sp.x, sp.y, sp.z); player.vel.set(0, 0, 0); player.vy = 0; player.grounded = true; player.yaw = sp.yaw;
+    sound.playMusic('endless');
+    sound.playAmbience(currentArea === 1 ? 'forest' : currentArea === 2 ? 'base' : currentArea === 3 ? 'reaper' : 'burning_town');
     spawnCurrentWave();
   }
 }
 
 startBtn.addEventListener('click', () => startNewRun('campaign', 1));
-endlessTitleBtn.addEventListener('click', () => startNewRun('endless'));
+endlessTitleBtn.addEventListener('click', () => openEndlessSelect());
 restartBtn.addEventListener('click', () => startNewRun(playMode, currentArea));
-continueBtn.addEventListener('click', () => startNewRun('endless'));
+continueBtn.addEventListener('click', () => openEndlessSelect());
+if (endlessBackBtn) endlessBackBtn.addEventListener('click', () => openMainMenu());
 if (levelSelectBtn) levelSelectBtn.addEventListener('click', () => openLevelSelect());
 if (levelBackBtn) levelBackBtn.addEventListener('click', () => openMainMenu());
 if (controlsToggleBtn) controlsToggleBtn.addEventListener('click', () => openBriefing('title'));
@@ -1454,6 +1621,7 @@ if (pauseRestartBtn) pauseRestartBtn.addEventListener('click', () => startNewRun
 if (pauseLevelsBtn) pauseLevelsBtn.addEventListener('click', () => openLevelSelect());
 if (pauseBriefingBtn) pauseBriefingBtn.addEventListener('click', () => openBriefing('paused'));
 if (pauseDmgNumsBtn) pauseDmgNumsBtn.addEventListener('click', () => setHideDamageNumbers(!hideDamageNumbers));
+if (pauseNotifsBtn) pauseNotifsBtn.addEventListener('click', () => setShowTextNotifications(!showTextNotifications));
 if (pauseMenuBtn) pauseMenuBtn.addEventListener('click', () => openMainMenu());
 if (endLevelBtn) endLevelBtn.addEventListener('click', () => openLevelSelect());
 
@@ -1469,8 +1637,8 @@ document.querySelectorAll('.console-rail').forEach((rail) => {
 });
 
 // Mission Select sector cards + dynamic 3D rim color preview!
-const sectorTintHex = { forest: 0x38b87c, base: 0xff8c2b, reaper: 0xff1e78, endless: 0xff1a2e };
-const sectorCards = Array.from(document.querySelectorAll('.sector-card'));
+const sectorTintHex = { town: 0xff6b22, forest: 0x38b87c, base: 0xff8c2b, reaper: 0xff1e78, endless: 0xff1a2e };
+const sectorCards = Array.from(document.querySelectorAll('#level-select-overlay .sector-card'));
 sectorCards.forEach((card) => {
   card.addEventListener('mouseenter', () => {
     sectorCards.forEach((c) => c.classList.remove('selected'));
@@ -1480,13 +1648,28 @@ sectorCards.forEach((card) => {
   });
   card.addEventListener('click', () => {
     const lv = card.getAttribute('data-level');
-    if (lv === 'endless') startNewRun('endless');
+    if (lv === 'endless') openEndlessSelect();
     else startNewRun('campaign', Number(lv) || 1);
+  });
+});
+
+const endlessMapCards = Array.from(document.querySelectorAll('.endless-map-card'));
+endlessMapCards.forEach((card) => {
+  card.addEventListener('mouseenter', () => {
+    endlessMapCards.forEach((c) => c.classList.remove('selected'));
+    card.classList.add('selected');
+    const t = card.getAttribute('data-tint');
+    if (t && sectorTintHex[t]) menuCrimsonRim.color.setHex(sectorTintHex[t]);
+  });
+  card.addEventListener('click', () => {
+    const areaId = Number(card.getAttribute('data-endless-area')) || 4;
+    startNewRun('endless', areaId);
   });
 });
 
 function endGame(victory) {
   gameMode = victory ? 'victory' : 'gameover';
+  sound.playSting(victory ? 'victory' : 'gameover');
   if (document.pointerLockElement === canvas && document.exitPointerLock) document.exitPointerLock();
   endEyebrow.textContent = victory ? 'OPERATION COMPLETE // REAPER ELIMINATED' : 'MISSION FAILED';
   endTitle.innerHTML = victory ? 'TARGET <span>NEUTRALIZED</span>' : 'KILLED IN <span>ACTION</span>';
@@ -1508,8 +1691,10 @@ function updatePlayer(dt) {
 
   if (player.cacheTimer > 0) {
     player.cacheTimer -= dt;
-    cachePill.classList.remove('hidden');
-    cachePill.textContent = `${player.cacheName} (${Math.ceil(player.cacheTimer)}s)`;
+    if (showTextNotifications) {
+      cachePill.classList.remove('hidden');
+      cachePill.textContent = `${player.cacheName} (${Math.ceil(player.cacheTimer)}s)`;
+    }
     if (player.cacheTimer <= 0) cachePill.classList.add('hidden');
   }
 
@@ -1522,7 +1707,7 @@ function updatePlayer(dt) {
       player.cacheName = pk.label;
       player.rage = Math.min(100, player.rage + 25);
       sound.playCatch();
-      floatingText.spawn(player.pos.clone().add(new THREE.Vector3(0, 1.9, 0)), pk.label, 'callout');
+      spawnCallout(player.pos.clone().add(new THREE.Vector3(0, 1.9, 0)), pk.label, 'callout');
     }
   }
 
@@ -1566,6 +1751,30 @@ function updatePlayer(dt) {
     player.vel.multiplyScalar(Math.pow(0.06, dt));
     animateSwordSwing(player.attackType, t);
     checkAttackHitboxes(player.attackType, t);
+
+    if (player.attackType === 'launcher' && player.launchHeld && !player.launchFollowed && t >= 0.26) {
+      player.launchFollowed = true;
+      player.vy = 13.4;
+      player.grounded = false;
+      player.pos.y = Math.max(player.pos.y, 0.32);
+      particles.spawnShockwave(player.pos, 2.8, 0xffcc55, 0.26);
+      const airTarget = enemies.find((e) => e.state !== 'dead' && (e.pos.y > 0.15 || e.vel.y > 3.0) && e.pos.distanceTo(player.pos) < 8.0);
+      if (airTarget) {
+        lockedEnemy = airTarget;
+        const dx = airTarget.pos.x - player.pos.x;
+        const dz = airTarget.pos.z - player.pos.z;
+        const d = Math.hypot(dx, dz);
+        if (d > 1.35) {
+          player.vel.x = (dx / d) * Math.min(4.5, (d - 1.2) * 3.0);
+          player.vel.z = (dz / d) * Math.min(4.5, (d - 1.2) * 3.0);
+        } else {
+          player.vel.x *= 0.25;
+          player.vel.z *= 0.25;
+        }
+      }
+      spawnCallout(player.pos.clone().add(new THREE.Vector3(0, 1.9, 0)), 'AIR LAUNCH!', 'callout');
+    }
+
     if (player.attackTimer >= player.attackDuration) {
       player.attackType = null;
       wolfVisual.position.y = 0;
@@ -1578,23 +1787,29 @@ function updatePlayer(dt) {
     if (rawMag > 0.08) {
       const prevX = player.pos.x;
       const prevZ = player.pos.z;
-      player.pos.x += moveVec.x * player.speed * spdMult * dt;
-      player.pos.z += moveVec.z * player.speed * spdMult * dt;
-      const rTmp = Math.hypot(player.pos.x, player.pos.z);
-      if (rTmp > ARENA_RADIUS - 1.2) {
-        player.pos.x = (player.pos.x / rTmp) * (ARENA_RADIUS - 1.2);
-        player.pos.z = (player.pos.z / rTmp) * (ARENA_RADIUS - 1.2);
-      }
+      const airMult = player.grounded ? 1.0 : 0.88;
+      player.pos.x += moveVec.x * player.speed * spdMult * airMult * dt;
+      player.pos.z += moveVec.z * player.speed * spdMult * airMult * dt;
+      areaManager.constrainPosition(player.pos, 0.85);
       const actualSpeed = dt > 0.0001 ? Math.hypot(player.pos.x - prevX, player.pos.z - prevZ) / dt : player.speed * rawMag;
       const speedRatio = THREE.MathUtils.clamp(actualSpeed / player.speed, 0, 1.6);
-      wolfMoveMag = Math.min(1, speedRatio);
+      wolfMoveMag = player.grounded ? Math.min(1, speedRatio) : 0;
       player.yaw = lerpAngle(player.yaw, Math.atan2(moveVec.x, moveVec.z), Math.min(1, dt * 14));
-      if (rawMag < 0.45 && speedRatio < 0.5) {
-        playWolfAnim('Walk', true, THREE.MathUtils.clamp(speedRatio * 2.1, 0.65, 1.4), 0.12);
-      } else {
-        playWolfAnim('Run', true, THREE.MathUtils.clamp(speedRatio * 1.45, 0.85, 2.15), 0.10);
+      if (player.grounded) {
+        const isWalk = rawMag < 0.45 && speedRatio < 0.5;
+        if (isWalk) {
+          playWolfAnim('Walk', true, THREE.MathUtils.clamp(speedRatio * 2.1, 0.65, 1.4), 0.12);
+        } else {
+          playWolfAnim('Run', true, THREE.MathUtils.clamp(speedRatio * 1.45, 0.85, 2.15), 0.10);
+        }
+        player.footstepTimer -= dt;
+        if (player.footstepTimer <= 0 && speedRatio > 0.15) {
+          sound.playFootstep(getGroundMaterial(player.pos), isWalk ? 'walk' : 'run');
+          player.footstepTimer = isWalk ? 0.42 : 0.27;
+        }
       }
-    } else {
+    } else if (player.grounded) {
+      player.footstepTimer = 0.06;
       const idleVarAct = wolfActions['dog_idle1'];
       const playingVar = wolfCurrentAnim === 'dog_idle1' && idleVarAct && idleVarAct.isRunning() && !wolfCurrentLoop;
       if (!playingVar) playWolfAnim('Idle', true, 1.0, 0.14);
@@ -1606,11 +1821,20 @@ function updatePlayer(dt) {
     }
   }
 
-  const r = Math.hypot(player.pos.x, player.pos.z);
-  if (r > ARENA_RADIUS - 1.2) {
-    player.pos.x = (player.pos.x / r) * (ARENA_RADIUS - 1.2);
-    player.pos.z = (player.pos.z / r) * (ARENA_RADIUS - 1.2);
+  if (!player.exec && (!player.grounded || player.pos.y > 0 || player.vy > 0)) {
+    const grav = (player.attackType === 'air_slash') ? -14.0 : -28.0;
+    player.vy += grav * dt;
+    player.pos.y += player.vy * dt;
+    if (player.pos.y <= 0) {
+      player.pos.y = 0;
+      player.vy = 0;
+      player.grounded = true;
+      particles.spawnDust(player.pos, 0.95);
+      sound.playFootstep(getGroundMaterial(player.pos), 'land');
+    }
   }
+
+  areaManager.constrainPosition(player.pos, 0.85);
   playerGroup.position.copy(player.pos);
   playerGroup.rotation.y = player.yaw;
 }
@@ -1643,7 +1867,7 @@ function updateExecution(dt) {
 
   if (!ex.beat1 && t >= (ex.type === 'armed' ? 0.34 : 0.30)) {
     ex.beat1 = true;
-    target.hitFlash = 0.18;
+    target.hitFlash = 0.085;
     applyEnemyHitImpulse(target, ex.dir, true, 0);
     sound.playHit(true, true);
     particles.burstHit(hitPt, true);
@@ -1717,7 +1941,7 @@ function updateExecution(dt) {
 
 function animateSwordSwing(type, t) {
   const e = 1 - Math.pow(1 - t, 3);
-  if (type === 'light1') {
+  if (type === 'light1' || type === 'air_slash') {
     swordPivot.rotation.set(0.05, THREE.MathUtils.lerp(-1.45, 1.85, e), 0.08);
     wolfVisual.rotation.y = THREE.MathUtils.lerp(-0.3, 0.4, e);
   } else if (type === 'light2') {
@@ -1729,9 +1953,34 @@ function animateSwordSwing(type, t) {
   } else if (type === 'light4') {
     wolfVisual.position.y = Math.sin(t * Math.PI) * 0.85;
     swordPivot.rotation.set(0, -1.55, THREE.MathUtils.lerp(1.35, -1.05, e));
+  } else if (type === 'heavy1') {
+    // Overhead Sword Slam Down: blade raises HIGH overhead (rz=-1.28) then slams LOW to the ground in front (rz=+0.74)
+    const raise = t < 0.34 ? (t / 0.34) : 1.0;
+    const drop = t < 0.34 ? 0 : Math.min(1, (t - 0.34) / 0.28);
+    wolfVisual.position.y = t < 0.34 ? Math.sin(raise * Math.PI * 0.5) * 0.52 : Math.max(0, (1 - drop) * 0.52);
+    wolfVisual.rotation.y = 0;
+    swordPivot.rotation.set(0.0, 1.48, t < 0.34 ? THREE.MathUtils.lerp(-0.25, -1.28, raise) : THREE.MathUtils.lerp(-1.28, 0.74, drop));
+  } else if (type === 'heavy2') {
+    // Sword Uppercut: dips low (rz=+0.72) then rips violently SKYWARD in front (rz=-1.22)
+    const dip = t < 0.22 ? (t / 0.22) : 1.0;
+    const up = t < 0.22 ? 0 : Math.min(1, (t - 0.22) / 0.44);
+    const upEase = 1 - Math.pow(1 - up, 3);
+    wolfVisual.position.y = t < 0.22 ? 0 : Math.sin(up * Math.PI) * 0.22;
+    wolfVisual.rotation.y = THREE.MathUtils.lerp(-0.18, 0.24, upEase);
+    swordPivot.rotation.set(0.0, 1.48, t < 0.22 ? THREE.MathUtils.lerp(0.25, 0.72, dip) : THREE.MathUtils.lerp(0.72, -1.22, upEase));
+  } else if (type === 'heavy3') {
+    // Full 360-Degree Spin Attack: wolf upright, blade extended straight out horizontally at full reach
+    wolfVisual.position.y = Math.sin(t * Math.PI) * 0.08;
+    wolfVisual.rotation.y = t * Math.PI * 2.0;
+    swordPivot.rotation.set(0.0, 0.10, 0.02);
   } else if (type === 'launcher') {
-    wolfVisual.position.y = Math.sin(t * Math.PI) * 0.55;
-    swordPivot.rotation.set(0.15, -1.45, THREE.MathUtils.lerp(-1.15, 1.35, e));
+    // Dedicated Launch Uppercut: rips blade straight skyward in front
+    const dip = t < 0.20 ? (t / 0.20) : 1.0;
+    const up = t < 0.20 ? 0 : Math.min(1, (t - 0.20) / 0.45);
+    const upEase = 1 - Math.pow(1 - up, 3);
+    wolfVisual.position.y = t < 0.20 ? 0 : Math.sin(up * Math.PI) * 0.20;
+    wolfVisual.rotation.y = 0;
+    swordPivot.rotation.set(0.0, 1.48, t < 0.20 ? THREE.MathUtils.lerp(0.20, 0.68, dip) : THREE.MathUtils.lerp(0.68, -1.24, upEase));
   } else if (type === 'slam') {
     wolfVisual.position.y = t < 0.45 ? Math.sin((t / 0.45) * Math.PI * 0.5) * 2.1 : Math.max(0, (1 - (t - 0.45) / 0.35) * 2.1);
     swordPivot.rotation.set(0, -1.55, t < 0.45 ? 1.55 : -1.15);
@@ -1739,24 +1988,29 @@ function animateSwordSwing(type, t) {
 }
 
 function checkAttackHitboxes(type, t) {
-  const active = type === 'slam' ? (t >= 0.62 && t <= 0.85) : (t >= 0.22 && t <= 0.78);
+  const active = (type === 'slam' || type === 'heavy1') ? (t >= 0.52 && t <= 0.85) : (t >= 0.20 && t <= 0.80);
   if (!active) return;
-  if ((type === 'slam' || type === 'light4') && !player.attackHitSet.has('_vfx') && t >= 0.66) {
+  if ((type === 'slam' || type === 'light4' || type === 'heavy1' || type === 'heavy3') && !player.attackHitSet.has('_vfx') && t >= (type === 'heavy3' ? 0.35 : 0.58)) {
     player.attackHitSet.add('_vfx');
     const fwd = new THREE.Vector3(Math.sin(player.yaw), 0, Math.cos(player.yaw));
-    const slamPos = player.pos.clone().addScaledVector(fwd, 2.0);
-    particles.spawnShockwave(slamPos, type === 'slam' ? 6.8 : 4.2, 0xd8a657, 0.38);
-    camTrauma = Math.min(1, camTrauma + (type === 'slam' ? 0.52 : 0.28));
+    const slamPos = type === 'heavy3' ? player.pos.clone() : player.pos.clone().addScaledVector(fwd, 2.0);
+    const rad = type === 'heavy3' ? 5.8 : type === 'heavy1' ? 4.8 : type === 'slam' ? 6.8 : 4.2;
+    particles.spawnShockwave(slamPos, rad, type === 'heavy3' ? 0xe03232 : 0xd8a657, 0.38);
+    camTrauma = Math.min(1, camTrauma + (type === 'heavy3' ? 0.48 : 0.35));
   }
   const fwd = new THREE.Vector3(Math.sin(player.yaw), 0, Math.cos(player.yaw));
   const spec = {
-    light1:   { range: 4.3, arc: -0.25, dmg: 26, kb: 5.5, launch: 0,    heavy: false },
-    light2:   { range: 4.4, arc: -0.2,  dmg: 30, kb: 6.0, launch: 0,    heavy: false },
-    light3:   { range: 4.7, arc: -1.1,  dmg: 34, kb: 8.5, launch: 2.2,  heavy: false },
-    light4:   { range: 4.8, arc: -0.1,  dmg: 46, kb: 12,  launch: 3.5,  heavy: true  },
-    launcher: { range: 4.5, arc: -0.1,  dmg: 40, kb: 4.0, launch: 10.6, heavy: true  },
-    slam:     { range: 6.4, arc: -1.1,  dmg: 68, kb: 14,  launch: 5.5,  heavy: true  },
-    feral:    { range: 3.0, arc: 0.1,   dmg: 22, kb: 5.0, launch: 0,    heavy: false },
+    light1:    { range: 4.3, arc: -0.25, dmg: 26, kb: 5.5,  launch: 0,    heavy: false },
+    light2:    { range: 4.4, arc: -0.2,  dmg: 30, kb: 6.0,  launch: 0,    heavy: false },
+    light3:    { range: 4.7, arc: -1.1,  dmg: 34, kb: 8.5,  launch: 2.2,  heavy: false },
+    light4:    { range: 4.8, arc: -0.1,  dmg: 46, kb: 12,   launch: 3.5,  heavy: true  },
+    air_slash: { range: 4.5, arc: -0.3,  dmg: 32, kb: 4.5,  launch: 3.8,  heavy: false },
+    heavy1:    { range: 5.0, arc: -0.15, dmg: 52, kb: 10.5, launch: 2.0,  heavy: true  },
+    heavy2:    { range: 4.8, arc: -0.15, dmg: 56, kb: 6.0,  launch: 7.2,  heavy: true  },
+    heavy3:    { range: 5.8, arc: -1.1,  dmg: 72, kb: 14.5, launch: 4.5,  heavy: true  },
+    launcher:  { range: 4.9, arc: -0.15, dmg: 38, kb: 1.3,  launch: 13.8, heavy: true  },
+    slam:      { range: 6.4, arc: -1.1,  dmg: 68, kb: 14,   launch: 5.5,  heavy: true  },
+    feral:     { range: 3.0, arc: 0.1,   dmg: 22, kb: 5.0,  launch: 0,    heavy: false },
   }[type];
 
   for (const e of enemies) {
@@ -1857,7 +2111,8 @@ function updateEnemies(dt) {
 
     if (e.hitFlash > 0) {
       e.hitFlash -= dt;
-      for (const m of e.mats) if (m.emissive) { m.emissive.setHex(0x888888); m.emissiveIntensity = 1.0; }
+      const fAmt = Math.max(0, Math.min(1, e.hitFlash / 0.085));
+      for (const m of e.mats) if (m.emissive) { m.emissive.setHex(0x661a12); m.emissiveIntensity = 0.55 * fAmt; }
     } else if (e.state === 'windup') {
       const p = 0.5 + 0.5 * Math.sin(elapsed * 24);
       for (const m of e.mats) if (m.emissive) { m.emissive.setHex(0x991818); m.emissiveIntensity = p; }
@@ -1879,7 +2134,7 @@ function updateEnemies(dt) {
     }
 
     aliveCount++;
-    if (e.archetype === 'reaper_boss' || (e.archetype === 'reaper_elite' && !activeBoss)) {
+    if (e.aggroed && (e.archetype === 'reaper_boss' || (e.archetype === 'reaper_elite' && !activeBoss))) {
       activeBoss = e;
       e.flameTick -= dt;
       if (e.flameTick <= 0) {
@@ -1916,6 +2171,18 @@ function updateEnemies(dt) {
     const flatDist = Math.hypot(toP.x, toP.z);
     const dirX = flatDist > 0.01 ? toP.x / flatDist : 0;
     const dirZ = flatDist > 0.01 ? toP.z / flatDist : 1;
+
+    if (!e.aggroed) {
+      if (flatDist < 22.0 || e.hp < e.maxHp) {
+        e.aggroed = true;
+      } else {
+        e.yaw = lerpAngle(e.yaw, Math.atan2(dirX, dirZ), Math.min(1, dt * 3));
+        playEnemyAnim(e, 'Idle', true);
+        e.root.position.copy(e.pos);
+        e.root.rotation.y = e.yaw;
+        continue;
+      }
+    }
 
     if (e.state === 'stagger') {
       e.stateTimer -= dt;
@@ -1973,7 +2240,7 @@ function updateEnemies(dt) {
           const muzzle = e.pos.clone().add(new THREE.Vector3(dirX * 0.8, 1.32, dirZ * 0.8));
           const aimV = new THREE.Vector3(dirX, -0.02, dirZ).normalize();
           spawnProjectile(muzzle, aimV, e.archetype === 'guard_rocket', e.archetype === 'sniper');
-          sound.playHeavySlash(e.archetype === 'guard_rocket' || e.archetype === 'sniper');
+          sound.playEnemyShot(e.archetype === 'sniper' ? 'sniper' : e.archetype === 'guard_rocket' ? 'rocket' : 'g11');
           e.strikeDealt = true;
         }
       }
@@ -1992,8 +2259,7 @@ function updateEnemies(dt) {
       }
     }
 
-    const r = Math.hypot(e.pos.x, e.pos.z);
-    if (r > ARENA_RADIUS - 1.2) { e.pos.x = (e.pos.x / r) * (ARENA_RADIUS - 1.2); e.pos.z = (e.pos.z / r) * (ARENA_RADIUS - 1.2); }
+    areaManager.constrainPosition(e.pos, 0.85);
     e.root.position.copy(e.pos);
     e.root.rotation.y = e.yaw;
   }
@@ -2015,11 +2281,12 @@ function updateEnemies(dt) {
     if (waveClearDelay >= 1.5) {
       waveClearDelay = 0;
       if (playMode === 'campaign') {
-        if (currentArea === 1 && areaWave < 2) { areaWave = 2; spawnCurrentWave(); }
+        if (currentArea === 4) endGame(true);
+        else if (currentArea === 1 && areaWave < 2) { areaWave = 2; spawnCurrentWave(); }
         else if (currentArea === 1) enterArea(2);
         else if (currentArea === 2 && areaWave < 2) { areaWave = 2; spawnCurrentWave(); }
         else if (currentArea === 2) enterArea(3);
-        else endGame(true); // Beat Area 3 (CODENAME: REAPER)!
+        else endGame(true);
       } else {
         endlessWave++;
         player.hp = Math.min(player.maxHp, player.hp + 18);
@@ -2079,7 +2346,7 @@ function updateCamera(dt) {
   const btnHeavy = document.getElementById('btn-heavy');
   const btnLight = document.getElementById('btn-light');
   const armed = thrownSword.state === 'held';
-  if (execTarget && execPrompt) {
+  if (execTarget && execPrompt && showTextNotifications) {
     const ep = execTarget.pos.clone().add(new THREE.Vector3(0, 1.55 * execTarget.scale, 0)).project(camera);
     if (ep.z < 1) {
       execPrompt.classList.remove('hidden');
@@ -2214,6 +2481,8 @@ function animate(now) {
       execT: player.exec ? Math.min(1, player.exec.timer / player.exec.duration) : 0,
       lookTargetYawOffset: lookOffset,
       rageActive: player.rageActive,
+      isAirborne: !player.grounded && player.pos.y > 0.08,
+      vy: player.vy,
       playIdleVariation: () => {
         if (wolfActions['dog_idle1']) playWolfAnim('IdleVar', false, 1.0, 0.25);
       },
@@ -2294,14 +2563,55 @@ window.__WOLF_DEBUG__ = {
     areaCardTimer = 0.01;
     areaCard.classList.add('hidden');
   },
+  startBurningTown: () => startNewRun('campaign', 4),
+  openEndlessSelect: () => openEndlessSelect(),
+  startEndlessOnArea: (areaNum) => startNewRun('endless', areaNum),
+  getCurrentArea: () => currentArea,
+  getEndlessWave: () => endlessWave,
+  advanceEndlessWave: () => {
+    for (const e of enemies) { e.state = 'dead'; scene.remove(e.root); }
+    enemies.length = 0;
+    endlessWave++;
+    spawnCurrentWave();
+    return { area: currentArea, wave: endlessWave, enemyCount: enemies.length };
+  },
+  teleportPlayer: (x, y, z, yaw = Math.PI) => {
+    player.pos.set(x, y, z);
+    player.vel.set(0, 0, 0);
+    player.vy = 0;
+    player.grounded = y <= 0.01;
+    player.yaw = yaw;
+    playerGroup.position.copy(player.pos);
+    playerGroup.rotation.y = player.yaw;
+    camYaw = Math.PI - yaw;
+  },
+  getPlayerState: () => ({
+    x: +player.pos.x.toFixed(2),
+    y: +player.pos.y.toFixed(2),
+    z: +player.pos.z.toFixed(2),
+    vy: +player.vy.toFixed(2),
+    grounded: player.grounded,
+    attackType: player.attackType,
+    heavyComboStep: player.heavyComboStep,
+    launchHeld: player.launchHeld,
+    launchFollowed: player.launchFollowed,
+  }),
+  getAudioDebug: () => sound.getDebugState(),
   triggerSlash: () => triggerLightAttack(),
   triggerHeavy: () => triggerHeavyAttack(),
+  triggerJump: () => triggerJump(),
+  triggerLaunchPress: () => triggerLaunchPress(),
+  triggerLaunchRelease: () => triggerLaunchRelease(),
   triggerDodge: () => triggerDodge(),
   triggerThrow: () => triggerSwordThrowOrRecall(),
   triggerExecute: () => triggerExecute(),
   setKey: (code, down) => { keys[code] = Boolean(down); },
   setHideDamageNumbers: (v) => setHideDamageNumbers(v),
   getHideDamageNumbers: () => hideDamageNumbers,
+  setTextNotifications: (v) => setShowTextNotifications(v),
+  getTextNotifications: () => showTextNotifications,
+  spawnTestCallout: (text) => spawnCallout(player.pos.clone().add(new THREE.Vector3(0, 1.9, 0)), text, 'callout'),
+  closePause: () => resumeGame(),
   getElapsed: () => elapsed,
   getFloatingTexts: () => Array.from(floatingLayer.children).map((el) => el.textContent),
   getAnimDebug: () => {
@@ -2341,15 +2651,30 @@ window.__WOLF_DEBUG__ = {
     return { arch: target.archetype, hp: target.hp, maxHp: target.maxHp, executable: isEnemyExecutable(target) };
   },
   stageLaunchTest: () => {
-    const target = enemies.find((e) => e.state !== 'dead');
+    const target = enemies.find((e) => e.state !== 'dead' && e.archetype === 'ninja') || enemies.find((e) => e.state !== 'dead');
     if (!target) return false;
-    player.pos.set(0, 0, 5.5);
+    player.pos.set(0, 0, 5.6);
+    player.vy = 0;
+    player.grounded = true;
     player.yaw = Math.PI;
-    target.pos.set(0, 0, 3.0);
+    playerGroup.position.copy(player.pos);
+    playerGroup.rotation.y = player.yaw;
+    // Move other nearby enemies back so the 1v1 launch-hold is unobstructed
+    for (const e of enemies) {
+      if (e === target || e.state === 'dead') continue;
+      if (Math.abs(e.pos.z - 4.0) < 12) {
+        e.pos.z = -18;
+        e.root.position.copy(e.pos);
+      }
+    }
+    target.pos.set(0, 0, 3.3);
+    target.vel.set(0, 0, 0);
     target.yaw = 0;
     target.root.position.copy(target.pos);
     target.hp = target.maxHp;
+    target.state = 'chase';
     target.attackCooldown = 5.0;
+    lockedEnemy = target;
     return true;
   },
   getRagdollInfo: () => enemies.map((e) => ({

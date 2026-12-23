@@ -114,6 +114,8 @@ export class WolfAnimator {
       execT = 0,
       lookTargetYawOffset = 0,
       rageActive = false,
+      isAirborne = false,
+      vy = 0,
       playIdleVariation,
     } = ctx;
 
@@ -148,6 +150,9 @@ export class WolfAnimator {
     } else if (isDashing) {
       this.idleElapsed = 0;
       this._applyDodge(dashDirLocalX);
+    } else if (isAirborne) {
+      this.idleElapsed = 0;
+      this._applyAirborne(vy, elapsed);
     } else if (moveMag > 0.08) {
       this.idleElapsed = 0;
       this._applyLocomotion(moveMag, rageActive, elapsed);
@@ -216,6 +221,30 @@ export class WolfAnimator {
     this._addRot('rearUpr.L', 0.35, 0, 0);
     this._addRot('rearUpr.R', 0.35, 0, 0);
     this._addRot('tail1', 0.35, -lean * 0.8, 0);
+  }
+
+  _applyAirborne(vy, elapsed) {
+    // Rising: upward leap stretch; Falling: forepaws reach down to catch landing
+    const rise = clamp01((vy + 2) / 14);
+    const fall = 1 - rise;
+    const pitch = lerp(0.32, -0.42, rise);
+    this._addPos('hips', 0, 0.04 * rise, 0.03);
+    this._addRot('hips', pitch * 0.55, 0, 0);
+    this._addRot('spine2', pitch * 0.45, 0, 0);
+    this._addRot('chest', pitch * 0.55, 0, 0);
+    this._addRot('neck1', lerp(-0.18, -0.32, rise), 0, 0);
+    this._addRot('head', lerp(0.12, -0.15, rise), 0, 0);
+    // Forepaws tuck on rise, extend downward on fall
+    this._addRot('clavicle.L', 0.62 * rise - 0.48 * fall, 0, 0.12);
+    this._addRot('clavicle.R', 0.62 * rise - 0.48 * fall, 0, -0.12);
+    this._addRot('frontLwr.L', -0.58 * rise + 0.35 * fall, 0, 0);
+    this._addRot('frontLwr.R', -0.58 * rise + 0.35 * fall, 0, 0);
+    // Hind legs kick back on rise, gather on fall
+    this._addRot('rearUpr.L', -0.55 * rise + 0.25 * fall, 0, 0);
+    this._addRot('rearUpr.R', -0.55 * rise + 0.25 * fall, 0, 0);
+    this._addRot('tail1', -0.30 * rise + 0.38 * fall, Math.sin(elapsed * 10) * 0.08, 0);
+    this._addRot('ear.L', -0.45, 0, -0.18);
+    this._addRot('ear.R', -0.45, 0, 0.18);
   }
 
   _applyAttack(type, t) {
@@ -300,25 +329,85 @@ export class WolfAnimator {
       this._addRot('tail1', -0.35 * up + 0.45 * slam, 0, 0);
       this._addRot('ear.L', -0.48 * envOut, 0, 0);
       this._addRot('ear.R', -0.48 * envOut, 0, 0);
+    } else if (type === 'heavy1') {
+      // HEAVY 1: Overhead Sword Slam Down — rear up, then drive down cleanly without folding head under chest
+      const raise = smoothstep(0.0, 0.34, t) * (1 - smoothstep(0.34, 0.50, t));
+      const slam = smoothstep(0.36, 0.66, t) * envOut;
+      const impact = smoothstep(0.60, 0.80, t) * envOut;
+      const pitch = -0.34 * raise + 0.24 * slam;
+      this._addPos('hips', 0, 0.04 * raise - 0.08 * impact, 0.06 * slam);
+      this._addRot('hips', pitch * 0.38, 0, 0);
+      this._addRot('spine2', pitch * 0.40, 0, 0);
+      this._addRot('chest', pitch * 0.42, 0, 0);
+      this._addRot('neck1', pitch * 0.44, 0, 0);
+      this._addRot('head', pitch * 0.32, 0, 0);
+      this._addRot('clavicle.L', 0.58 * raise - 0.42 * slam, 0, 0.14 * impact);
+      this._addRot('clavicle.R', 0.58 * raise - 0.42 * slam, 0, -0.14 * impact);
+      this._addRot('frontLwr.L', -0.46 * raise + 0.34 * impact, 0, 0);
+      this._addRot('frontLwr.R', -0.46 * raise + 0.34 * impact, 0, 0);
+      this._addRot('rearUpr.L', -0.36 * raise + 0.30 * impact, 0, 0);
+      this._addRot('rearUpr.R', -0.36 * raise + 0.30 * impact, 0, 0);
+      this._addRot('tail1', -0.32 * raise + 0.42 * slam, 0, 0);
+      this._addRot('ear.L', -0.48 * envOut, 0, 0);
+      this._addRot('ear.R', -0.48 * envOut, 0, 0);
+    } else if (type === 'heavy2') {
+      // HEAVY 2: Brutal Sword Uppercut — low crouch coil -> fierce upward rip (keeps sword pointing skyward in front)
+      const dip = smoothstep(0.0, 0.22, t) * (1 - smoothstep(0.22, 0.38, t));
+      const upper = smoothstep(0.22, 0.66, t) * envOut;
+      const yaw = lerp(-0.22, 0.26, upper) * envOut;
+      const pitch = 0.24 * dip - 0.34 * upper;
+      this._addPos('hips', 0, -0.09 * dip + 0.03 * upper, 0.05 * upper);
+      this._addRot('hips', pitch * 0.36, yaw * 0.24, 0);
+      this._addRot('spine2', pitch * 0.38, yaw * 0.32, 0);
+      this._addRot('chest', pitch * 0.42, yaw * 0.36, 0);
+      this._addRot('neck1', pitch * 0.45, yaw * 0.38, 0);
+      this._addRot('head', pitch * 0.30, yaw * 0.28, 0);
+      this._addRot('clavicle.L', -0.30 * dip + 0.56 * upper, 0, 0.10 * upper);
+      this._addRot('clavicle.R', -0.30 * dip + 0.56 * upper, 0, -0.10 * upper);
+      this._addRot('frontLwr.L', 0.32 * dip - 0.44 * upper, 0, 0);
+      this._addRot('frontLwr.R', 0.32 * dip - 0.44 * upper, 0, 0);
+      this._addRot('rearUpr.L', 0.28 * dip - 0.22 * upper, 0, 0);
+      this._addRot('rearUpr.R', 0.28 * dip - 0.22 * upper, 0, 0);
+      this._addRot('tail1', 0.28 * dip - 0.34 * upper, -yaw * 0.75, 0);
+      this._addRot('ear.L', -0.45 * envOut, 0, 0);
+      this._addRot('ear.R', -0.45 * envOut, 0, 0);
+    } else if (type === 'heavy3') {
+      // HEAVY 3: Full 360-Degree Spin Attack — upright, level, athletic whirlwind with sword held straight out
+      const w = Math.sin(t * Math.PI);
+      this._addPos('hips', 0, -0.04 * w, 0);
+      this._addRot('hips', 0.08 * w, 0.22 * w, -0.05 * w);
+      this._addRot('spine2', 0.06 * w, 0.26 * w, 0);
+      this._addRot('chest', 0.05 * w, 0.24 * w, 0);
+      this._addRot('neck1', 0.08 * w, 0.26 * w, 0);
+      this._addRot('head', -0.06 * w, 0.20 * w, 0);
+      this._addRot('clavicle.L', -0.22 * w, 0, 0.14 * w);
+      this._addRot('clavicle.R', 0.18 * w, 0, -0.14 * w);
+      this._addRot('rearUpr.L', 0.24 * w, 0, 0);
+      this._addRot('rearUpr.R', -0.18 * w, 0, 0);
+      this._addRot('tail1', 0.26 * w, -0.68 * w, 0);
+      this._addRot('tail2', 0.16 * w, -0.48 * w, 0);
+      this._addRot('ear.L', -0.52 * w, 0, 0);
+      this._addRot('ear.R', -0.52 * w, 0, 0);
     } else if (type === 'launcher') {
-      // Low crouch dip -> violent upward uppercut rear-up onto hind legs
-      const dip = (1 - smoothstep(0.18, 0.42, t)) * smoothstep(0.0, 0.16, t);
-      const rise = smoothstep(0.22, 0.62, t) * envOut;
-      const pitch = 0.48 * dip - 0.68 * rise;
-      this._addPos('hips', 0, -0.09 * dip + 0.03 * rise, 0.04 * rise);
-      this._addRot('hips', pitch * 0.50, 0, 0);
-      this._addRot('spine2', pitch * 0.55, 0, 0);
-      this._addRot('chest', pitch * 0.65, 0, 0);
-      this._addRot('neck1', pitch * 0.78, 0, 0);
-      this._addRot('head', pitch * 0.55, 0, 0);
-      // Front paws lift off ground on rear-up
-      this._addRot('clavicle.L', -0.30 * dip + 0.70 * rise, 0, 0);
-      this._addRot('clavicle.R', -0.30 * dip + 0.70 * rise, 0, 0);
-      this._addRot('frontLwr.L', 0.35 * dip - 0.55 * rise, 0, 0);
-      this._addRot('frontLwr.R', 0.35 * dip - 0.55 * rise, 0, 0);
-      this._addRot('rearUpr.L', 0.35 * dip - 0.28 * rise, 0, 0);
-      this._addRot('rearUpr.R', 0.35 * dip - 0.28 * rise, 0, 0);
-      this._addRot('tail1', 0.35 * dip - 0.35 * rise, 0, 0);
+      // LAUNCHER: Explosive upward fang-and-blade uppercut
+      const dip = smoothstep(0.0, 0.20, t) * (1 - smoothstep(0.20, 0.36, t));
+      const upper = smoothstep(0.20, 0.65, t) * envOut;
+      const pitch = 0.22 * dip - 0.38 * upper;
+      this._addPos('hips', 0, -0.08 * dip + 0.04 * upper, 0.05 * upper);
+      this._addRot('hips', pitch * 0.38, 0, 0);
+      this._addRot('spine2', pitch * 0.40, 0, 0);
+      this._addRot('chest', pitch * 0.44, 0, 0);
+      this._addRot('neck1', pitch * 0.48, 0, 0);
+      this._addRot('head', pitch * 0.32, 0, 0);
+      this._addRot('clavicle.L', -0.28 * dip + 0.62 * upper, 0, 0.12 * upper);
+      this._addRot('clavicle.R', -0.28 * dip + 0.62 * upper, 0, -0.12 * upper);
+      this._addRot('frontLwr.L', 0.30 * dip - 0.48 * upper, 0, 0);
+      this._addRot('frontLwr.R', 0.30 * dip - 0.48 * upper, 0, 0);
+      this._addRot('rearUpr.L', 0.28 * dip - 0.28 * upper, 0, 0);
+      this._addRot('rearUpr.R', 0.28 * dip - 0.28 * upper, 0, 0);
+      this._addRot('tail1', 0.25 * dip - 0.36 * upper, 0, 0);
+      this._addRot('ear.L', -0.48 * envOut, 0, 0);
+      this._addRot('ear.R', -0.48 * envOut, 0, 0);
     } else if (type === 'slam') {
       // Meteor Crash: deep coil -> high arc -> brutal nose-dive impact
       const rise = smoothstep(0.0, 0.44, t) * (1 - smoothstep(0.44, 0.64, t));

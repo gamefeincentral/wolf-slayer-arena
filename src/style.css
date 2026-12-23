@@ -509,13 +509,13 @@ html, body {
   transition: transform 0.04s linear;
 }
 
-/* Ergonomic Right-Thumb Arc around primary SLASH */
+/* Ergonomic Right-Thumb Grid: ATTACK, HEAVY, LAUNCH, JUMP + DASH, THROW, RAGE, LOCK */
 .touch-actions {
   position: absolute;
-  right: max(22px, env(safe-area-inset-right));
-  bottom: max(14px, env(safe-area-inset-bottom));
-  width: 236px;
-  height: 174px;
+  right: max(16px, env(safe-area-inset-right));
+  bottom: max(12px, env(safe-area-inset-bottom));
+  width: 206px;
+  height: 196px;
   pointer-events: none;
 }
 
@@ -523,67 +523,94 @@ html, body {
   position: absolute;
   pointer-events: auto;
   border-radius: 50%;
-  font-family: var(--font-mono);
+  border: 1.5px solid rgba(255, 255, 255, 0.24);
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.14), rgba(10, 12, 18, 0.62));
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  color: rgba(255, 255, 255, 0.94);
+  font-family: var(--font-display);
   font-weight: 800;
-  letter-spacing: 1px;
-  color: rgba(245, 248, 255, 0.96);
-  background: linear-gradient(155deg, rgba(255, 255, 255, 0.13), rgba(8, 10, 15, 0.52));
-  backdrop-filter: blur(18px) saturate(150%);
-  -webkit-backdrop-filter: blur(18px) saturate(150%);
-  border: 1px solid rgba(255, 255, 255, 0.26);
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+  letter-spacing: 0.06em;
   display: flex;
   align-items: center;
   justify-content: center;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  touch-action: none;
   cursor: pointer;
+  padding: 0;
+  line-height: 1;
   transition: transform 0.07s ease, border-color 0.12s ease, background 0.12s ease, box-shadow 0.12s ease;
 }
 .t-btn:active, .t-btn.pressed {
   transform: scale(0.90);
   border-color: var(--crimson-hot);
-  background: linear-gradient(155deg, rgba(232, 20, 38, 0.48), rgba(14, 12, 18, 0.72));
+  background: linear-gradient(155deg, rgba(232, 20, 38, 0.52), rgba(14, 12, 18, 0.76));
   box-shadow: 0 4px 16px rgba(0,0,0,0.7), 0 0 18px rgba(232,20,38,0.65);
 }
 
+/* Row 1 (Bottom): DASH | HEAVY | ATTACK */
 .t-primary {
-  width: 74px;
-  height: 74px;
+  width: 64px;
+  height: 64px;
   right: 4px;
   bottom: 4px;
-  font-size: 12px;
-  border: 1.5px solid rgba(255, 65, 82, 0.8);
-  background: linear-gradient(155deg, rgba(232, 20, 38, 0.38), rgba(10, 10, 15, 0.62));
-  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.65), 0 0 20px rgba(232, 20, 38, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  font-size: 10.5px;
+  border-color: rgba(255, 80, 96, 0.65);
+  background: linear-gradient(155deg, rgba(232, 20, 38, 0.42), rgba(10, 10, 15, 0.66));
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.65), 0 0 18px rgba(232, 20, 38, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.35);
 }
 .t-heavy {
-  width: 58px;
-  height: 58px;
-  right: 88px;
-  bottom: 8px;
-  font-size: 10px;
-  border-color: rgba(255, 130, 140, 0.48);
-}
-.t-dash {
   width: 56px;
   height: 56px;
   right: 78px;
-  bottom: 76px;
-  font-size: 10px;
+  bottom: 8px;
+  font-size: 9.5px;
+  border-color: rgba(255, 140, 88, 0.56);
+  background: linear-gradient(155deg, rgba(210, 82, 28, 0.32), rgba(12, 12, 18, 0.64));
 }
-.t-throw {
-  width: 52px;
-  height: 52px;
-  right: 12px;
-  bottom: 90px;
-  font-size: 9px;
-}
-.t-rage {
+.t-dash {
   width: 50px;
   height: 50px;
-  right: 156px;
-  bottom: 14px;
+  right: 146px;
+  bottom: 11px;
   font-size: 9px;
-  border-color: rgba(255, 100, 112, 0.38);
+}
+
+/* Row 2 (Middle): THROW | LAUNCH | JUMP */
+.t-jump {
+  width: 54px;
+  height: 54px;
+  right: 9px;
+  bottom: 78px;
+  font-size: 9.5px;
+  border-color: rgba(140, 210, 255, 0.52);
+  background: linear-gradient(155deg, rgba(64, 146, 224, 0.28), rgba(10, 14, 22, 0.64));
+}
+.t-launch {
+  width: 54px;
+  height: 54px;
+  right: 79px;
+  bottom: 76px;
+  font-size: 8.8px;
+  border-color: rgba(255, 204, 84, 0.58);
+  background: linear-gradient(155deg, rgba(224, 152, 28, 0.30), rgba(14, 12, 18, 0.64));
+}
+.t-throw {
+  width: 46px;
+  height: 46px;
+  right: 148px;
+  bottom: 76px;
+  font-size: 8.2px;
+}
+
+/* Row 3 (Top): LOCK | RAGE */
+.t-rage {
+  width: 46px;
+  height: 46px;
+  right: 13px;
+  bottom: 144px;
+  font-size: 8.5px;
+  border-color: rgba(255, 100, 112, 0.42);
 }
 .t-rage.ready {
   border-color: #ff4558;
@@ -592,11 +619,16 @@ html, body {
   animation: ragePulse 1.1s ease-in-out infinite;
 }
 .t-lock {
-  width: 46px;
-  height: 46px;
-  right: 144px;
-  bottom: 78px;
-  font-size: 9px;
+  width: 44px;
+  height: 44px;
+  right: 84px;
+  bottom: 142px;
+  font-size: 8.5px;
+}
+.t-lock.locked {
+  border-color: #ff5566;
+  background: linear-gradient(155deg, rgba(232, 20, 38, 0.48), rgba(14, 12, 18, 0.72));
+  box-shadow: 0 0 16px rgba(232, 20, 38, 0.6);
 }
 @keyframes ragePulse {
   0%, 100% { transform: scale(1); }
@@ -1285,17 +1317,19 @@ html, body {
   .joystick-knob { width: 44px; height: 44px; }
 
   .touch-actions {
-    right: max(16px, env(safe-area-inset-right));
+    right: max(14px, env(safe-area-inset-right));
     bottom: max(10px, env(safe-area-inset-bottom));
-    width: 214px;
-    height: 158px;
+    width: 196px;
+    height: 186px;
   }
-  .t-primary { width: 68px; height: 68px; font-size: 11px; }
-  .t-heavy   { width: 52px; height: 52px; right: 80px; bottom: 6px; font-size: 9.5px; }
-  .t-dash    { width: 50px; height: 50px; right: 72px; bottom: 68px; font-size: 9.5px; }
-  .t-throw   { width: 48px; height: 48px; right: 10px; bottom: 82px; font-size: 8.5px; }
-  .t-rage    { width: 46px; height: 46px; right: 142px; bottom: 12px; font-size: 8.5px; }
-  .t-lock    { width: 42px; height: 42px; right: 132px; bottom: 70px; font-size: 8.5px; }
+  .t-primary { width: 60px; height: 60px; right: 4px;   bottom: 4px;   font-size: 10px; }
+  .t-heavy   { width: 52px; height: 52px; right: 74px;  bottom: 8px;   font-size: 9px; }
+  .t-dash    { width: 46px; height: 46px; right: 138px; bottom: 11px;  font-size: 8.5px; }
+  .t-jump    { width: 50px; height: 50px; right: 9px;   bottom: 74px;  font-size: 9px; }
+  .t-launch  { width: 50px; height: 50px; right: 75px;  bottom: 72px;  font-size: 8.2px; }
+  .t-throw   { width: 44px; height: 44px; right: 139px; bottom: 72px;  font-size: 8px; }
+  .t-rage    { width: 44px; height: 44px; right: 12px;  bottom: 134px; font-size: 8px; }
+  .t-lock    { width: 42px; height: 42px; right: 79px;  bottom: 132px; font-size: 8px; }
 }
 
 

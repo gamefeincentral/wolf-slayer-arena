@@ -1,342 +1,372 @@
-// Procedural Web Audio API synthesizer — zero external audio files, Safari-safe unlock
+// Approved Sound & Music Engine for Wolf Slayer Arena
+// Uses Nushi's approved preview_v2 (music + SFX) & preview_v3 (ambience + material footsteps) MP3s.
+// iPhone Safari safe: HTML5 Audio for streaming music/ambience + Web Audio API for low-latency SFX/footsteps,
+// unlocked cleanly on the first user tap/click.
+
+const MUSIC_MAP = {
+  menu:         './audio/music/menu_theme.mp3',
+  forest:       './audio/music/forest_combat.mp3',
+  burning_town: './audio/music/forest_combat.mp3', // Dark Ninja Gaiden combat track for Burning Town
+  base:         './audio/music/military_base_combat.mp3',
+  reaper:       './audio/music/reaper_boss.mp3',
+  endless:      './audio/music/endless_escalating.mp3',
+};
+
+const AMBIENCE_MAP = {
+  forest:       './audio/ambience/amb_area1_forest.mp3',
+  burning_town: './audio/ambience/amb_area1_forest.mp3',
+  base:         './audio/ambience/amb_area2_military_base.mp3',
+  reaper:       './audio/ambience/amb_area3_reaper_sanctum.mp3',
+};
+
+const SFX_GROUPS = {
+  light1:       ['./audio/sfx/gs_light_slash_combo1_v1.mp3', './audio/sfx/gs_light_slash_combo1_v2.mp3'],
+  light2:       ['./audio/sfx/gs_light_slash_combo2_v1.mp3', './audio/sfx/gs_light_slash_combo2_v2.mp3'],
+  light3:       ['./audio/sfx/gs_light_slash_combo3_v1.mp3', './audio/sfx/gs_light_slash_combo3_v2.mp3'],
+  heavy:        ['./audio/sfx/gs_heavy_slash_v1.mp3', './audio/sfx/gs_heavy_slash_v2.mp3', './audio/sfx/gs_heavy_slash_v3.mp3'],
+  slam:         ['./audio/sfx/gs_ground_slam_v1.mp3', './audio/sfx/gs_ground_slam_v2.mp3'],
+  hit_flesh:    ['./audio/sfx/impact_flesh_v1.mp3', './audio/sfx/impact_flesh_v2.mp3'],
+  hit_heavy:    ['./audio/sfx/impact_flesh_heavy_v1.mp3', './audio/sfx/impact_armor_v1.mp3'],
+  hit_armor:    ['./audio/sfx/impact_armor_v1.mp3', './audio/sfx/impact_armor_v2.mp3'],
+  dismember:    ['./audio/sfx/dismember_v1.mp3', './audio/sfx/dismember_v2.mp3'],
+  decap:        ['./audio/sfx/decapitation_v1.mp3'],
+  dodge:        ['./audio/sfx/wolf_dodge_v1.mp3', './audio/sfx/wolf_dodge_v2.mp3'],
+  perfect_dodge:['./audio/sfx/perfect_dodge_sting_v1.mp3', './audio/sfx/perfect_dodge_sting_v2.mp3'],
+  throw:        ['./audio/sfx/sword_throw_v1.mp3', './audio/sfx/sword_throw_v2.mp3'],
+  recall:       ['./audio/sfx/sword_recall_v1.mp3', './audio/sfx/sword_recall_v2.mp3'],
+  catch:        ['./audio/sfx/sword_catch_v1.mp3', './audio/sfx/sword_catch_v2.mp3'],
+  rage_howl:    ['./audio/sfx/wolf_rage_howl_v1.mp3', './audio/sfx/wolf_rage_howl_v2.mp3'],
+  wolf_hurt:    ['./audio/sfx/wolf_hurt_v1.mp3', './audio/sfx/wolf_hurt_v2.mp3'],
+  wolf_growl:   ['./audio/sfx/wolf_growl_v1.mp3'],
+  guard_alert:  ['./audio/sfx/guard_alert_v1.mp3', './audio/sfx/guard_alert_v2.mp3'],
+  g11_burst:    ['./audio/sfx/guard_g11_burst_v1.mp3', './audio/sfx/guard_g11_burst_v2.mp3'],
+  sniper_shot:  ['./audio/sfx/sniper_shot_v1.mp3', './audio/sfx/sniper_shot_v2.mp3'],
+  rocket_launch:['./audio/sfx/rocket_launch_v1.mp3'],
+  rocket_exp:   ['./audio/sfx/rocket_explosion_v1.mp3'],
+  hound_lunge:  ['./audio/sfx/cyberhound_lunge_v1.mp3'],
+  ninja_swing:  ['./audio/sfx/ninja_blade_swing_v1.mp3', './audio/sfx/ninja_blade_swing_v2.mp3'],
+  reaper_swing: ['./audio/sfx/reaper_scythe_swing_v1.mp3'],
+  death_ninja:  ['./audio/sfx/enemy_death_ninja_v1.mp3'],
+  death_guard:  ['./audio/sfx/enemy_death_guard_v1.mp3'],
+  death_hound:  ['./audio/sfx/enemy_death_cyberhound_v1.mp3'],
+  menu_confirm: ['./audio/sfx/menu_confirm_v1.mp3'],
+  menu_back:    ['./audio/sfx/menu_back_v1.mp3'],
+  pause:        ['./audio/sfx/pause.mp3'],
+  victory:      ['./audio/sfx/victory_sting.mp3'],
+  gameover:     ['./audio/sfx/game_over_sting.mp3'],
+  reaper_intro: ['./audio/sfx/reaper_boss_intro_sting.mp3'],
+};
+
 class SoundEngine {
   constructor() {
     this.ctx = null;
     this.muted = false;
-    this.noiseBuffer = null;
-    this.rainNode = null;
-    this.rainGain = null;
+    this.unlocked = false;
+
+    // Decoded Web Audio buffers keyed by URL
+    this.buffers = new Map();
+    this.loading = new Map();
+
+    // Streaming HTML5 Audio elements for seamless looping music & ambience
+    this.musicEl = null;
+    this.currentMusicKey = null;
+    this.pendingMusicKey = 'menu';
+    this.musicVolume = 0.42;
+
+    this.ambEl = null;
+    this.currentAmbKey = null;
+    this.pendingAmbKey = null;
+    this.ambVolume = 0.28;
+
+    // Unlock automatically on first user gesture (iPhone Safari requirement)
+    const onFirstGesture = () => {
+      this.unlock();
+      window.removeEventListener('pointerdown', onFirstGesture, true);
+      window.removeEventListener('touchstart', onFirstGesture, true);
+      window.removeEventListener('keydown', onFirstGesture, true);
+    };
+    window.addEventListener('pointerdown', onFirstGesture, { capture: true, passive: true });
+    window.addEventListener('touchstart', onFirstGesture, { capture: true, passive: true });
+    window.addEventListener('keydown', onFirstGesture, { capture: true, passive: true });
   }
 
   unlock() {
     if (!this.ctx) {
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (!AudioCtx) return;
-      this.ctx = new AudioCtx();
-      this._buildNoiseBuffer();
-      this._startRainAmbience();
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) this.ctx = new AC();
     }
     if (this.ctx && this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
+    const wasUnlocked = this.unlocked;
+    this.unlocked = true;
+
+    if (!wasUnlocked) {
+      // Pre-warm core combat SFX buffers in background
+      this._preloadCoreSfx();
+    }
+
+    if (!this.muted) {
+      if (this.pendingMusicKey) {
+        this._startMusicNow(this.pendingMusicKey);
+      } else if (this.musicEl && this.musicEl.paused) {
+        this.musicEl.play().catch(() => {});
+      }
+      if (this.pendingAmbKey) {
+        this._startAmbienceNow(this.pendingAmbKey);
+      } else if (this.ambEl && this.ambEl.paused) {
+        this.ambEl.play().catch(() => {});
+      }
+    }
+  }
+
+  _preloadCoreSfx() {
+    const core = ['light1', 'light2', 'light3', 'heavy', 'slam', 'hit_flesh', 'hit_heavy', 'dodge', 'throw', 'recall', 'catch', 'wolf_hurt'];
+    for (const k of core) {
+      const list = SFX_GROUPS[k];
+      if (list && list[0]) this._loadBuffer(list[0]);
+    }
   }
 
   setMuted(m) {
-    this.muted = m;
-    if (this.rainGain && this.ctx) {
-      this.rainGain.gain.setTargetAtTime(m ? 0 : 0.045, this.ctx.currentTime, 0.1);
+    this.muted = Boolean(m);
+    if (this.musicEl) {
+      if (this.muted) this.musicEl.pause();
+      else if (this.unlocked) this.musicEl.play().catch(() => {});
+    }
+    if (this.ambEl) {
+      if (this.muted) this.ambEl.pause();
+      else if (this.unlocked) this.ambEl.play().catch(() => {});
     }
   }
 
-  _buildNoiseBuffer() {
-    const sr = this.ctx.sampleRate;
-    const len = sr * 2;
-    const buf = this.ctx.createBuffer(1, len, sr);
-    const data = buf.getChannelData(0);
-    for (let i = 0; i < len; i++) {
-      data[i] = Math.random() * 2 - 1;
+  playMusic(key) {
+    if (!MUSIC_MAP[key]) return;
+    // Never restart if this exact track is already active!
+    if (this.currentMusicKey === key && this.musicEl) {
+      if (!this.muted && this.unlocked && this.musicEl.paused) {
+        this.musicEl.play().catch(() => {});
+      }
+      return;
     }
-    this.noiseBuffer = buf;
+    this.pendingMusicKey = key;
+    if (this.unlocked && !this.muted) {
+      this._startMusicNow(key);
+    }
   }
 
-  _startRainAmbience() {
-    if (!this.ctx || !this.noiseBuffer) return;
-    const src = this.ctx.createBufferSource();
-    src.buffer = this.noiseBuffer;
-    src.loop = true;
-
-    const filter = this.ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.value = 1100;
-    filter.Q.value = 0.7;
-
-    const gain = this.ctx.createGain();
-    gain.gain.value = this.muted ? 0 : 0.045;
-
-    src.connect(filter);
-    filter.connect(gain);
-    gain.connect(this.ctx.destination);
-    src.start();
-    this.rainNode = src;
-    this.rainGain = gain;
+  _startMusicNow(key) {
+    const url = MUSIC_MAP[key];
+    if (!url) return;
+    if (this.currentMusicKey === key && this.musicEl) {
+      if (!this.muted && this.musicEl.paused) this.musicEl.play().catch(() => {});
+      return;
+    }
+    if (this.musicEl) {
+      this.musicEl.pause();
+      this.musicEl.currentTime = 0;
+    }
+    const el = new Audio(url);
+    el.loop = true;
+    el.preload = 'auto';
+    el.volume = this.musicVolume;
+    this.musicEl = el;
+    this.currentMusicKey = key;
+    this.pendingMusicKey = null;
+    if (!this.muted) {
+      el.play().catch(() => {});
+    }
   }
+
+  playAmbience(key) {
+    if (!key || !AMBIENCE_MAP[key]) {
+      this.pendingAmbKey = null;
+      this.currentAmbKey = null;
+      if (this.ambEl) {
+        this.ambEl.pause();
+        this.ambEl = null;
+      }
+      return;
+    }
+    if (this.currentAmbKey === key && this.ambEl) {
+      if (!this.muted && this.unlocked && this.ambEl.paused) {
+        this.ambEl.play().catch(() => {});
+      }
+      return;
+    }
+    this.pendingAmbKey = key;
+    if (this.unlocked && !this.muted) {
+      this._startAmbienceNow(key);
+    }
+  }
+
+  _startAmbienceNow(key) {
+    const url = AMBIENCE_MAP[key];
+    if (!url) return;
+    if (this.currentAmbKey === key && this.ambEl) {
+      if (!this.muted && this.ambEl.paused) this.ambEl.play().catch(() => {});
+      return;
+    }
+    if (this.ambEl) {
+      this.ambEl.pause();
+      this.ambEl.currentTime = 0;
+    }
+    const el = new Audio(url);
+    el.loop = true;
+    el.preload = 'auto';
+    el.volume = this.ambVolume;
+    this.ambEl = el;
+    this.currentAmbKey = key;
+    this.pendingAmbKey = null;
+    if (!this.muted) {
+      el.play().catch(() => {});
+    }
+  }
+
+  _loadBuffer(url) {
+    if (!this.ctx) return Promise.resolve(null);
+    if (this.buffers.has(url)) return Promise.resolve(this.buffers.get(url));
+    if (this.loading.has(url)) return this.loading.get(url);
+
+    const p = fetch(url)
+      .then((res) => {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res.arrayBuffer();
+      })
+      .then((arr) => this.ctx.decodeAudioData(arr))
+      .then((buf) => {
+        this.buffers.set(url, buf);
+        this.loading.delete(url);
+        return buf;
+      })
+      .catch(() => {
+        this.loading.delete(url);
+        return null;
+      });
+    this.loading.set(url, p);
+    return p;
+  }
+
+  _playUrl(url, volume = 0.65, pitchJitter = 0.06) {
+    if (this.muted || !this.unlocked) return;
+    if (this.ctx) {
+      const buf = this.buffers.get(url);
+      if (buf) {
+        try {
+          const src = this.ctx.createBufferSource();
+          src.buffer = buf;
+          if (pitchJitter > 0) {
+            src.playbackRate.value = 1 + (Math.random() * 2 - 1) * pitchJitter;
+          }
+          const g = this.ctx.createGain();
+          g.gain.value = volume;
+          src.connect(g);
+          g.connect(this.ctx.destination);
+          src.start(0);
+          return;
+        } catch (_) {}
+      } else {
+        // Trigger async decode for subsequent hits, and play via lightweight Audio element right now
+        this._loadBuffer(url);
+      }
+    }
+    try {
+      const a = new Audio(url);
+      a.volume = Math.min(1, volume);
+      a.play().catch(() => {});
+    } catch (_) {}
+  }
+
+  _playGroup(groupKey, volume = 0.65, pitchJitter = 0.06) {
+    const list = SFX_GROUPS[groupKey];
+    if (!list || list.length === 0) return;
+    const url = list[Math.floor(Math.random() * list.length)];
+    this._playUrl(url, volume, pitchJitter);
+  }
+
+  // ---- Combat & Game SFX API (preserves all existing callers) ----
 
   playSlash(comboStep = 1, rage = false) {
-    if (this.muted || !this.ctx || !this.noiseBuffer) return;
-    const now = this.ctx.currentTime;
-    const src = this.ctx.createBufferSource();
-    src.buffer = this.noiseBuffer;
-
-    const filter = this.ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    const baseFreq = (rage ? 520 : 680) + comboStep * 140;
-    filter.frequency.setValueAtTime(baseFreq * 1.6, now);
-    filter.frequency.exponentialRampToValueAtTime(baseFreq * 0.35, now + 0.18);
-    filter.Q.value = 1.8;
-
-    const gain = this.ctx.createGain();
-    gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(rage ? 0.34 : 0.24, now + 0.03);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.21);
-
-    src.connect(filter);
-    filter.connect(gain);
-    gain.connect(this.ctx.destination);
-    src.start(now);
-    src.stop(now + 0.22);
-
-    // Metallic blade whistle
-    const osc = this.ctx.createOscillator();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(320 + comboStep * 65, now);
-    osc.frequency.exponentialRampToValueAtTime(110, now + 0.14);
-    const og = this.ctx.createGain();
-    og.gain.setValueAtTime(0.07, now);
-    og.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
-    osc.connect(og);
-    og.connect(this.ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.16);
+    const key = comboStep === 1 ? 'light1' : comboStep === 2 ? 'light2' : 'light3';
+    this._playGroup(key, rage ? 0.78 : 0.64, 0.07);
   }
 
   playHeavySlash(isSlam = false) {
-    if (this.muted || !this.ctx || !this.noiseBuffer) return;
-    const now = this.ctx.currentTime;
-
-    // Deep sub punch
-    const osc = this.ctx.createOscillator();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(isSlam ? 130 : 180, now);
-    osc.frequency.exponentialRampToValueAtTime(34, now + (isSlam ? 0.35 : 0.25));
-
-    const lp = this.ctx.createBiquadFilter();
-    lp.type = 'lowpass';
-    lp.frequency.value = 420;
-
-    const gain = this.ctx.createGain();
-    gain.gain.setValueAtTime(0.32, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + (isSlam ? 0.38 : 0.27));
-
-    osc.connect(lp);
-    lp.connect(gain);
-    gain.connect(this.ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.4);
-
-    // Heavy air rip
-    const src = this.ctx.createBufferSource();
-    src.buffer = this.noiseBuffer;
-    const bp = this.ctx.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(isSlam ? 420 : 950, now);
-    bp.frequency.exponentialRampToValueAtTime(180, now + 0.28);
-    const ng = this.ctx.createGain();
-    ng.gain.setValueAtTime(0.32, now);
-    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
-    src.connect(bp);
-    bp.connect(ng);
-    ng.connect(this.ctx.destination);
-    src.start(now);
-    src.stop(now + 0.32);
+    this._playGroup(isSlam ? 'slam' : 'heavy', isSlam ? 0.84 : 0.74, 0.06);
   }
 
   playHit(heavy = false, rage = false) {
-    if (this.muted || !this.ctx || !this.noiseBuffer) return;
-    const now = this.ctx.currentTime;
+    this._playGroup(heavy ? 'hit_heavy' : 'hit_flesh', rage ? 0.82 : heavy ? 0.74 : 0.60, 0.08);
+  }
 
-    // Impact thud
-    const osc = this.ctx.createOscillator();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(heavy ? 150 : 195, now);
-    osc.frequency.exponentialRampToValueAtTime(38, now + (heavy ? 0.19 : 0.11));
-    const g = this.ctx.createGain();
-    g.gain.setValueAtTime(heavy ? 0.44 : 0.3, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + (heavy ? 0.2 : 0.12));
-    osc.connect(g);
-    g.connect(this.ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.21);
-
-    // Armor spark ping
-    const ping = this.ctx.createOscillator();
-    ping.type = 'square';
-    const base = rage ? 1450 : 1180;
-    ping.frequency.setValueAtTime(base + Math.random() * 400, now);
-    ping.frequency.exponentialRampToValueAtTime(420, now + 0.08);
-    const pg = this.ctx.createGain();
-    pg.gain.setValueAtTime(heavy ? 0.11 : 0.07, now);
-    pg.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
-    ping.connect(pg);
-    pg.connect(this.ctx.destination);
-    ping.start(now);
-    ping.stop(now + 0.1);
+  playDismember(isDecap = false) {
+    this._playGroup(isDecap ? 'decap' : 'dismember', 0.82, 0.05);
   }
 
   playDodge(perfect = false) {
-    if (this.muted || !this.ctx || !this.noiseBuffer) return;
-    const now = this.ctx.currentTime;
-    const src = this.ctx.createBufferSource();
-    src.buffer = this.noiseBuffer;
-    const hp = this.ctx.createBiquadFilter();
-    hp.type = 'highpass';
-    hp.frequency.setValueAtTime(900, now);
-    hp.frequency.exponentialRampToValueAtTime(280, now + 0.16);
-    const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.18, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
-    src.connect(hp);
-    hp.connect(g);
-    g.connect(this.ctx.destination);
-    src.start(now);
-    src.stop(now + 0.19);
-
-    if (perfect) {
-      // Time-warp crystalline chime + bass drop
-      const osc = this.ctx.createOscillator();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(880, now);
-      osc.frequency.exponentialRampToValueAtTime(1760, now + 0.12);
-      const og = this.ctx.createGain();
-      og.gain.setValueAtTime(0.22, now);
-      og.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
-      osc.connect(og);
-      og.connect(this.ctx.destination);
-      osc.start(now);
-      osc.stop(now + 0.36);
-
-      const sub = this.ctx.createOscillator();
-      sub.type = 'sine';
-      sub.frequency.setValueAtTime(140, now);
-      sub.frequency.exponentialRampToValueAtTime(36, now + 0.42);
-      const sg = this.ctx.createGain();
-      sg.gain.setValueAtTime(0.38, now);
-      sg.gain.exponentialRampToValueAtTime(0.001, now + 0.44);
-      sub.connect(sg);
-      sg.connect(this.ctx.destination);
-      sub.start(now);
-      sub.stop(now + 0.45);
-    }
+    this._playGroup('dodge', 0.56, 0.06);
+    if (perfect) this._playGroup('perfect_dodge', 0.78, 0.03);
   }
 
   playThrow(isRecall = false) {
-    if (this.muted || !this.ctx) return;
-    const now = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    osc.type = 'sawtooth';
-    if (!isRecall) {
-      osc.frequency.setValueAtTime(220, now);
-      osc.frequency.exponentialRampToValueAtTime(520, now + 0.18);
-    } else {
-      osc.frequency.setValueAtTime(480, now);
-      osc.frequency.exponentialRampToValueAtTime(190, now + 0.22);
-    }
-    const bp = this.ctx.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.frequency.value = 600;
-    bp.Q.value = 2.2;
-    const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.2, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
-    osc.connect(bp);
-    bp.connect(g);
-    g.connect(this.ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.26);
+    this._playGroup(isRecall ? 'recall' : 'throw', 0.68, 0.05);
   }
 
   playCatch() {
-    if (this.muted || !this.ctx) return;
-    const now = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(260, now);
-    osc.frequency.exponentialRampToValueAtTime(70, now + 0.14);
-    const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.36, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
-    osc.connect(g);
-    g.connect(this.ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.17);
+    this._playGroup('catch', 0.66, 0.05);
   }
 
   playRageHowl() {
-    if (this.muted || !this.ctx) return;
-    const now = this.ctx.currentTime;
-    // Formant-like wolf howl + crimson bass swell
-    const osc = this.ctx.createOscillator();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(190, now);
-    osc.frequency.exponentialRampToValueAtTime(460, now + 0.28);
-    osc.frequency.exponentialRampToValueAtTime(340, now + 0.85);
-    osc.frequency.exponentialRampToValueAtTime(160, now + 1.15);
-
-    const bp = this.ctx.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(520, now);
-    bp.frequency.linearRampToValueAtTime(980, now + 0.35);
-    bp.frequency.linearRampToValueAtTime(420, now + 1.1);
-    bp.Q.value = 3.5;
-
-    const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.001, now);
-    g.gain.linearRampToValueAtTime(0.28, now + 0.18);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 1.18);
-
-    osc.connect(bp);
-    bp.connect(g);
-    g.connect(this.ctx.destination);
-    osc.start(now);
-    osc.stop(now + 1.2);
-
-    // Sub boom
-    const sub = this.ctx.createOscillator();
-    sub.type = 'sine';
-    sub.frequency.setValueAtTime(110, now);
-    sub.frequency.exponentialRampToValueAtTime(34, now + 0.7);
-    const sg = this.ctx.createGain();
-    sg.gain.setValueAtTime(0.42, now);
-    sg.gain.exponentialRampToValueAtTime(0.001, now + 0.75);
-    sub.connect(sg);
-    sg.connect(this.ctx.destination);
-    sub.start(now);
-    sub.stop(now + 0.78);
+    this._playGroup('rage_howl', 0.85, 0.04);
   }
 
   playGuardAlert() {
-    if (this.muted || !this.ctx) return;
-    const now = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(760, now);
-    osc.frequency.setValueAtTime(1020, now + 0.055);
-    const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.08, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
-    osc.connect(g);
-    g.connect(this.ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.15);
+    this._playGroup('guard_alert', 0.50, 0.07);
   }
 
   playPlayerHurt() {
-    if (this.muted || !this.ctx) return;
-    const now = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(135, now);
-    osc.frequency.exponentialRampToValueAtTime(42, now + 0.22);
-    const lp = this.ctx.createBiquadFilter();
-    lp.type = 'lowpass';
-    lp.frequency.value = 340;
-    const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.35, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
-    osc.connect(lp);
-    lp.connect(g);
-    g.connect(this.ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.25);
+    this._playGroup('wolf_hurt', 0.72, 0.06);
+  }
+
+  playEnemyShot(type = 'g11') {
+    if (type === 'sniper') this._playGroup('sniper_shot', 0.72, 0.04);
+    else if (type === 'rocket') this._playGroup('rocket_launch', 0.76, 0.04);
+    else this._playGroup('g11_burst', 0.55, 0.06);
+  }
+
+  playEnemyDeath(arch = 'ninja') {
+    if (arch === 'cyber_hound') this._playGroup('death_hound', 0.66, 0.06);
+    else if (arch.startsWith('guard') || arch === 'sniper') this._playGroup('death_guard', 0.64, 0.06);
+    else this._playGroup('death_ninja', 0.64, 0.06);
+  }
+
+  playFootstep(material = 'stone', action = 'run') {
+    const mat = ['grass', 'dirt', 'stone', 'wood', 'metal'].includes(material) ? material : 'stone';
+    const act = ['walk', 'run', 'land'].includes(action) ? action : 'run';
+    const v = 1 + Math.floor(Math.random() * 3);
+    const url = `./audio/footsteps/footstep_${mat}_${act}_v${v}.mp3`;
+    const vol = act === 'land' ? 0.56 : act === 'run' ? 0.38 : 0.28;
+    this._playUrl(url, vol, 0.07);
+  }
+
+  playSting(name) {
+    if (SFX_GROUPS[name]) this._playGroup(name, 0.70, 0.0);
+  }
+
+  getDebugState() {
+    return {
+      unlocked: this.unlocked,
+      muted: this.muted,
+      musicKey: this.currentMusicKey,
+      pendingMusicKey: this.pendingMusicKey,
+      musicPaused: this.musicEl ? this.musicEl.paused : true,
+      musicReadyState: this.musicEl ? this.musicEl.readyState : 0,
+      musicSrc: this.musicEl ? this.musicEl.src : null,
+      ambKey: this.currentAmbKey,
+      ambPaused: this.ambEl ? this.ambEl.paused : true,
+      ambReadyState: this.ambEl ? this.ambEl.readyState : 0,
+      decodedBuffers: this.buffers.size,
+    };
   }
 }
 
