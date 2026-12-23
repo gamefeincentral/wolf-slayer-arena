@@ -50,8 +50,39 @@ const boneCoreMat = new THREE.MeshStandardMaterial({
   emissiveIntensity: 0.2,
 });
 
-const bloodDropGeo = new THREE.SphereGeometry(0.034, 6, 6);
+const bloodDropGeo = new THREE.SphereGeometry(0.034, 5, 5);
 const bloodDropMat = new THREE.MeshBasicMaterial({ color: 0x9c0810 });
+const sharedDecalGeo = new THREE.PlaneGeometry(1, 1);
+const decalMats = {
+  aLight: new THREE.MeshBasicMaterial({ map: BLOOD_TEX_A, color: 0x8a0710, transparent: true, opacity: 0.86, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
+  aDark:  new THREE.MeshBasicMaterial({ map: BLOOD_TEX_A, color: 0x560409, transparent: true, opacity: 0.92, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
+  bLight: new THREE.MeshBasicMaterial({ map: BLOOD_TEX_B, color: 0x8a0710, transparent: true, opacity: 0.86, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
+  bDark:  new THREE.MeshBasicMaterial({ map: BLOOD_TEX_B, color: 0x560409, transparent: true, opacity: 0.92, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
+};
+const charStainMat = new THREE.MeshBasicMaterial({ map: BLOOD_TEX_A, color: 0x7c050c, transparent: true, opacity: 0.84, depthWrite: false, side: THREE.DoubleSide });
+const MAX_BLOOD_DROPS = 110;
+const _dropMat4 = new THREE.Matrix4();
+const _dropPos = new THREE.Vector3();
+const _dropScale = new THREE.Vector3();
+const _dropQuat = new THREE.Quaternion();
+
+function disposeObjectTree(obj) {
+  if (!obj) return;
+  obj.traverse((o) => {
+    if (o.isMesh) {
+      if (o.geometry && o.geometry !== sharedDecalGeo && o.geometry !== bloodDropGeo) {
+        o.geometry.dispose();
+      }
+      if (o.material && o.material !== fleshMat && o.material !== boneCoreMat &&
+          o.material !== bloodDropMat && o.material !== charStainMat &&
+          o.material !== decalMats.aLight && o.material !== decalMats.aDark &&
+          o.material !== decalMats.bLight && o.material !== decalMats.bDark) {
+        if (Array.isArray(o.material)) o.material.forEach((m) => m && m.dispose && m.dispose());
+        else if (o.material.dispose) o.material.dispose();
+      }
+    }
+  });
+}
 
 export class GoreSystem {
   constructor(scene, screenBloodLayer) {
@@ -61,10 +92,17 @@ export class GoreSystem {
     scene.add(this.group);
 
     this.groundDecals = [];
-    this.maxGroundDecals = 360;
+    this.maxGroundDecals = 36;
 
     this.severedParts = [];
-    this.maxSeveredParts = 120;
+    this.maxSeveredParts = 14;
+
+    // Single InstancedMesh pool for all flying blood drops (1 draw call, zero GC)
+    this.bloodInst = new THREE.InstancedMesh(bloodDropGeo, bloodDropMat, MAX_BLOOD_DROPS);
+    this.bloodInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.bloodInst.frustumCulled = false;
+    this.bloodInst.count = 0;
+    this.group.add(this.bloodInst);
 
     this.bloodDrops = [];
     this.arterialEmitters = [];
@@ -72,60 +110,48 @@ export class GoreSystem {
   }
 
   clearAll() {
-    while (this.group.children.length > 0) {
-      this.group.remove(this.group.children[0]);
+    for (const d of this.groundDecals) this.group.remove(d);
+    for (const p of this.severedParts) {
+      this.group.remove(p.mesh);
+      disposeObjectTree(p.mesh);
     }
     this.groundDecals.length = 0;
     this.severedParts.length = 0;
     this.bloodDrops.length = 0;
+    this.bloodInst.count = 0;
     this.arterialEmitters.length = 0;
     if (this.screenBloodLayer) this.screenBloodLayer.innerHTML = '';
     this.screenSplats.length = 0;
   }
 
   addGroundBlood(x, z, size = 1.25, dark = false) {
-    const tex = Math.random() < 0.55 ? BLOOD_TEX_A : BLOOD_TEX_B;
-    const mat = new THREE.MeshBasicMaterial({
-      map: tex,
-      color: dark ? 0x560409 : 0x8a0710,
-      transparent: true,
-      opacity: dark ? 0.92 : 0.86,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
-    });
-    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(size, size), mat);
-    mesh.rotation.x = -Math.PI / 2;
+    const useA = Math.random() < 0.55;
+    const mat = useA ? (dark ? decalMats.aDark : decalMats.aLight) : (dark ? decalMats.bDark : decalMats.bLight);
+    let mesh;
+    if (this.groundDecals.length >= this.maxGroundDecals) {
+      // Reuse oldest ground decal mesh — zero allocation!
+      mesh = this.groundDecals.shift();
+      mesh.material = mat;
+    } else {
+      mesh = new THREE.Mesh(sharedDecalGeo, mat);
+      mesh.rotation.x = -Math.PI / 2;
+      this.group.add(mesh);
+    }
+    mesh.scale.set(size, size, 1);
     mesh.rotation.z = Math.random() * Math.PI * 2;
     mesh.position.set(x, 0.018 + (this.groundDecals.length % 18) * 0.001, z);
-    this.group.add(mesh);
     this.groundDecals.push(mesh);
-
-    if (this.groundDecals.length > this.maxGroundDecals) {
-      const old = this.groundDecals.shift();
-      this.group.remove(old);
-      old.geometry.dispose();
-      old.material.dispose();
-    }
   }
 
   addCharacterBloodStain(enemy, worldHitPos) {
     if (!enemy || !enemy.model) return;
-    if ((enemy.bloodStainCount || 0) >= 8) return;
+    if ((enemy.bloodStainCount || 0) >= 6) return;
     enemy.bloodStainCount = (enemy.bloodStainCount || 0) + 1;
 
     const localPos = enemy.root.worldToLocal(worldHitPos.clone());
-    const mat = new THREE.MeshBasicMaterial({
-      map: BLOOD_TEX_A,
-      color: 0x7c050c,
-      transparent: true,
-      opacity: 0.84,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
     const s = 0.30 + Math.random() * 0.24;
-    const decal = new THREE.Mesh(new THREE.PlaneGeometry(s, s), mat);
+    const decal = new THREE.Mesh(sharedDecalGeo, charStainMat);
+    decal.scale.set(s, s, 1);
     decal.position.set(
       THREE.MathUtils.clamp(localPos.x, -0.25, 0.25),
       THREE.MathUtils.clamp(localPos.y, 0.4, 1.55),
@@ -135,18 +161,20 @@ export class GoreSystem {
     enemy.root.add(decal);
   }
 
-  spawnBloodSpray(origin, dir, count = 16, speed = 6.5) {
-    for (let i = 0; i < count; i++) {
-      const m = new THREE.Mesh(bloodDropGeo, bloodDropMat);
-      m.position.copy(origin);
-      m.scale.setScalar(0.45 + Math.random() * 0.6);
-      this.group.add(m);
-      const vel = new THREE.Vector3(
-        dir.x * speed * (0.35 + Math.random() * 0.95) + (Math.random() - 0.5) * 4.4,
-        2.4 + Math.random() * 4.8,
-        dir.z * speed * (0.35 + Math.random() * 0.95) + (Math.random() - 0.5) * 4.4
-      );
-      this.bloodDrops.push({ mesh: m, pos: origin.clone(), vel, life: 1.3 });
+  spawnBloodSpray(origin, dir, count = 12, speed = 6.5) {
+    const n = Math.min(count, 14);
+    for (let i = 0; i < n; i++) {
+      if (this.bloodDrops.length >= MAX_BLOOD_DROPS) {
+        this.bloodDrops.shift();
+      }
+      this.bloodDrops.push({
+        px: origin.x, py: origin.y, pz: origin.z,
+        vx: dir.x * speed * (0.35 + Math.random() * 0.95) + (Math.random() - 0.5) * 4.4,
+        vy: 2.4 + Math.random() * 4.8,
+        vz: dir.z * speed * (0.35 + Math.random() * 0.95) + (Math.random() - 0.5) * 4.4,
+        sc: 0.45 + Math.random() * 0.6,
+        life: 1.15,
+      });
     }
   }
 
@@ -495,6 +523,7 @@ export class GoreSystem {
     if (this.severedParts.length > this.maxSeveredParts) {
       const old = this.severedParts.shift();
       this.group.remove(old.mesh);
+      disposeObjectTree(old.mesh);
     }
 
     this.spawnBloodSpray(worldPos, impulse, 9, 5.6);
@@ -540,13 +569,12 @@ export class GoreSystem {
   update(dt, arenaRadius = 25) {
     for (const part of this.severedParts) {
       if (part.settled) {
-        // Stay lying on the ground: if anything left it upright or off the floor, correct it.
+        if (part.lockedFlat) continue;
         const flat = this._layFlat(part, dt);
         const b2 = this._bottomOffset(part);
-        if (!flat || Math.abs(part.pos.y + b2 - 0.002) > 0.01) {
-          part.pos.y = -b2 + 0.002;
-          part.mesh.position.copy(part.pos);
-        }
+        part.pos.y = -b2 + 0.002;
+        part.mesh.position.copy(part.pos);
+        if (flat) part.lockedFlat = true;
         continue;
       }
       part.age += dt;
@@ -573,52 +601,62 @@ export class GoreSystem {
           part.vel.x *= Math.pow(0.02, dt);
           part.vel.z *= Math.pow(0.02, dt);
           part.angVel.multiplyScalar(Math.pow(0.01, dt));
-          // Ground friction stops the tumble; tip over so it lies flat instead of balancing upright
           this._layFlat(part, dt);
           bottom = this._bottomOffset(part);
           part.pos.y = -bottom + 0.002;
           const slow = part.vel.lengthSq() < 0.02 && part.angVel.lengthSq() < 0.05;
           const isFlat = !part.halfExt || this._thinUp(part) > 0.97;
-          if (isFlat && ((slow && part.age > 0.6) || part.age > 3.0)) {
+          if (isFlat && ((slow && part.age > 0.6) || part.age > 2.6)) {
             part.vel.set(0, 0, 0);
             part.angVel.set(0, 0, 0);
             part.settled = true;
+            part.lockedFlat = isFlat;
             this.addGroundBlood(part.pos.x, part.pos.z, 0.8 + Math.random() * 0.4, true);
           }
         }
       }
 
-      const r = Math.hypot(part.pos.x, part.pos.z);
-      if (r > arenaRadius - 0.8) {
-        part.pos.x = (part.pos.x / r) * (arenaRadius - 0.8);
-        part.pos.z = (part.pos.z / r) * (arenaRadius - 0.8);
-        part.vel.x *= -0.4;
-        part.vel.z *= -0.4;
+      if (arenaRadius > 0) {
+        const r = Math.hypot(part.pos.x, part.pos.z);
+        if (r > arenaRadius - 0.8) {
+          part.pos.x = (part.pos.x / r) * (arenaRadius - 0.8);
+          part.pos.z = (part.pos.z / r) * (arenaRadius - 0.8);
+          part.vel.x *= -0.4;
+          part.vel.z *= -0.4;
+        }
       }
       part.mesh.position.copy(part.pos);
     }
 
+    let instCount = 0;
     for (let i = this.bloodDrops.length - 1; i >= 0; i--) {
       const d = this.bloodDrops[i];
       d.life -= dt;
-      d.vel.y -= 21.0 * dt;
-      d.pos.addScaledVector(d.vel, dt);
-      d.mesh.position.copy(d.pos);
-      if (d.pos.y <= 0.03 || d.life <= 0) {
-        if (d.pos.y <= 0.03 && Math.random() < 0.52) {
-          this.addGroundBlood(d.pos.x, d.pos.z, 0.42 + Math.random() * 0.55, Math.random() < 0.4);
+      d.vy -= 21.0 * dt;
+      d.px += d.vx * dt;
+      d.py += d.vy * dt;
+      d.pz += d.vz * dt;
+      if (d.py <= 0.03 || d.life <= 0) {
+        if (d.py <= 0.03 && Math.random() < 0.48) {
+          this.addGroundBlood(d.px, d.pz, 0.42 + Math.random() * 0.55, Math.random() < 0.4);
         }
-        this.group.remove(d.mesh);
         this.bloodDrops.splice(i, 1);
+      } else {
+        _dropPos.set(d.px, d.py, d.pz);
+        _dropScale.setScalar(d.sc);
+        _dropMat4.compose(_dropPos, _dropQuat, _dropScale);
+        this.bloodInst.setMatrixAt(instCount++, _dropMat4);
       }
     }
+    this.bloodInst.count = instCount;
+    if (instCount > 0) this.bloodInst.instanceMatrix.needsUpdate = true;
 
     for (let i = this.arterialEmitters.length - 1; i >= 0; i--) {
       const em = this.arterialEmitters[i];
       em.life -= dt;
       em.tick -= dt;
       if (em.tick <= 0) {
-        em.tick = 0.10;
+        em.tick = 0.12;
         const wp = new THREE.Vector3();
         em.node.getWorldPosition(wp);
         this.spawnBloodSpray(wp, new THREE.Vector3((Math.random() - 0.5), 1.0, (Math.random() - 0.5)), 2, 2.6);

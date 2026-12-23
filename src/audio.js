@@ -1,7 +1,7 @@
 // Approved Sound & Music Engine for Wolf Slayer Arena
 // Uses Nushi's approved preview_v2 (music + SFX) & preview_v3 (ambience + material footsteps) MP3s.
 // iPhone Safari safe: HTML5 Audio for streaming music/ambience + Web Audio API for low-latency SFX/footsteps,
-// unlocked cleanly on the first user tap/click.
+// with automatic resume after iOS backgrounding/reopen and bounded voice concurrency.
 
 const MUSIC_MAP = {
   menu:         './audio/music/menu_theme.mp3',
@@ -55,13 +55,18 @@ const SFX_GROUPS = {
   victory:      ['./audio/sfx/victory_sting.mp3'],
   gameover:     ['./audio/sfx/game_over_sting.mp3'],
   reaper_intro: ['./audio/sfx/reaper_boss_intro_sting.mp3'],
+  prop_wood:    ['./audio/footsteps/footstep_wood_land_v1.mp3', './audio/footsteps/footstep_wood_land_v2.mp3', './audio/footsteps/footstep_wood_land_v3.mp3'],
+  prop_clay:    ['./audio/footsteps/footstep_stone_land_v1.mp3', './audio/footsteps/footstep_stone_land_v2.mp3'],
 };
+
+const MAX_ACTIVE_VOICES = 14;
 
 class SoundEngine {
   constructor() {
     this.ctx = null;
     this.muted = false;
     this.unlocked = false;
+    this.activeVoices = 0;
 
     // Decoded Web Audio buffers keyed by URL
     this.buffers = new Map();
@@ -78,16 +83,30 @@ class SoundEngine {
     this.pendingAmbKey = null;
     this.ambVolume = 0.28;
 
-    // Unlock automatically on first user gesture (iPhone Safari requirement)
-    const onFirstGesture = () => {
-      this.unlock();
-      window.removeEventListener('pointerdown', onFirstGesture, true);
-      window.removeEventListener('touchstart', onFirstGesture, true);
-      window.removeEventListener('keydown', onFirstGesture, true);
+    // Persistent lightweight gesture handler: unlocks on first tap AND resumes after iOS backgrounding/interruption
+    const onGesture = () => {
+      if (!this.unlocked || (this.ctx && this.ctx.state !== 'running') ||
+          (!this.muted && this.musicEl && this.musicEl.paused)) {
+        this.unlock();
+      }
     };
-    window.addEventListener('pointerdown', onFirstGesture, { capture: true, passive: true });
-    window.addEventListener('touchstart', onFirstGesture, { capture: true, passive: true });
-    window.addEventListener('keydown', onFirstGesture, { capture: true, passive: true });
+    window.addEventListener('pointerdown', onGesture, { capture: true, passive: true });
+    window.addEventListener('touchstart', onGesture, { capture: true, passive: true });
+    window.addEventListener('keydown', onGesture, { capture: true, passive: true });
+
+    // Cleanly suspend/resume audio when iPhone Safari backgrounds and reopens the tab
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        if (this.musicEl && !this.musicEl.paused) this.musicEl.pause();
+        if (this.ambEl && !this.ambEl.paused) this.ambEl.pause();
+      } else if (this.unlocked && !this.muted) {
+        if (this.ctx && this.ctx.state !== 'running') {
+          this.ctx.resume().catch(() => {});
+        }
+        if (this.musicEl && this.musicEl.paused) this.musicEl.play().catch(() => {});
+        if (this.ambEl && this.ambEl.paused) this.ambEl.play().catch(() => {});
+      }
+    });
   }
 
   unlock() {
@@ -95,14 +114,13 @@ class SoundEngine {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (AC) this.ctx = new AC();
     }
-    if (this.ctx && this.ctx.state === 'suspended') {
+    if (this.ctx && (this.ctx.state === 'suspended' || this.ctx.state === 'interrupted')) {
       this.ctx.resume().catch(() => {});
     }
     const wasUnlocked = this.unlocked;
     this.unlocked = true;
 
     if (!wasUnlocked) {
-      // Pre-warm core combat SFX buffers in background
       this._preloadCoreSfx();
     }
 
@@ -121,7 +139,7 @@ class SoundEngine {
   }
 
   _preloadCoreSfx() {
-    const core = ['light1', 'light2', 'light3', 'heavy', 'slam', 'hit_flesh', 'hit_heavy', 'dodge', 'throw', 'recall', 'catch', 'wolf_hurt'];
+    const core = ['light1', 'light2', 'light3', 'heavy', 'slam', 'hit_flesh', 'hit_heavy', 'hit_armor', 'dodge', 'throw', 'recall', 'catch', 'wolf_hurt', 'prop_wood', 'prop_clay'];
     for (const k of core) {
       const list = SFX_GROUPS[k];
       if (list && list[0]) this._loadBuffer(list[0]);
@@ -142,7 +160,6 @@ class SoundEngine {
 
   playMusic(key) {
     if (!MUSIC_MAP[key]) return;
-    // Never restart if this exact track is already active!
     if (this.currentMusicKey === key && this.musicEl) {
       if (!this.muted && this.unlocked && this.musicEl.paused) {
         this.musicEl.play().catch(() => {});
@@ -247,26 +264,32 @@ class SoundEngine {
     return p;
   }
 
-  _playUrl(url, volume = 0.65, pitchJitter = 0.06) {
+  _playUrl(url, volume = 0.65, pitchJitter = 0.06, baseRate = 1.0) {
     if (this.muted || !this.unlocked) return;
+    if (this.activeVoices >= MAX_ACTIVE_VOICES) return;
     if (this.ctx) {
+      if (this.ctx.state === 'suspended' || this.ctx.state === 'interrupted') {
+        this.ctx.resume().catch(() => {});
+      }
       const buf = this.buffers.get(url);
       if (buf) {
         try {
           const src = this.ctx.createBufferSource();
           src.buffer = buf;
-          if (pitchJitter > 0) {
-            src.playbackRate.value = 1 + (Math.random() * 2 - 1) * pitchJitter;
-          }
+          src.playbackRate.value = baseRate + (pitchJitter > 0 ? (Math.random() * 2 - 1) * pitchJitter : 0);
           const g = this.ctx.createGain();
           g.gain.value = volume;
           src.connect(g);
           g.connect(this.ctx.destination);
+          this.activeVoices++;
+          src.onended = () => {
+            this.activeVoices = Math.max(0, this.activeVoices - 1);
+            try { src.disconnect(); g.disconnect(); } catch (_) {}
+          };
           src.start(0);
           return;
         } catch (_) {}
       } else {
-        // Trigger async decode for subsequent hits, and play via lightweight Audio element right now
         this._loadBuffer(url);
       }
     }
@@ -277,14 +300,14 @@ class SoundEngine {
     } catch (_) {}
   }
 
-  _playGroup(groupKey, volume = 0.65, pitchJitter = 0.06) {
+  _playGroup(groupKey, volume = 0.65, pitchJitter = 0.06, baseRate = 1.0) {
     const list = SFX_GROUPS[groupKey];
     if (!list || list.length === 0) return;
     const url = list[Math.floor(Math.random() * list.length)];
-    this._playUrl(url, volume, pitchJitter);
+    this._playUrl(url, volume, pitchJitter, baseRate);
   }
 
-  // ---- Combat & Game SFX API (preserves all existing callers) ----
+  // ---- Combat & Game SFX API ----
 
   playSlash(comboStep = 1, rage = false) {
     const key = comboStep === 1 ? 'light1' : comboStep === 2 ? 'light2' : 'light3';
@@ -297,6 +320,19 @@ class SoundEngine {
 
   playHit(heavy = false, rage = false) {
     this._playGroup(heavy ? 'hit_heavy' : 'hit_flesh', rage ? 0.82 : heavy ? 0.74 : 0.60, 0.08);
+  }
+
+  playPropBreak(kind = 'wood') {
+    if (kind === 'clay' || kind === 'pot') {
+      this._playGroup('prop_clay', 0.68, 0.12, 1.32);
+      this._playGroup('hit_armor', 0.34, 0.10, 1.45);
+    } else if (kind === 'stall' || kind === 'cart') {
+      this._playGroup('slam', 0.56, 0.08, 1.15);
+      this._playGroup('prop_wood', 0.72, 0.12, 0.85);
+    } else {
+      this._playGroup('prop_wood', 0.70, 0.14, 0.92);
+      this._playGroup('hit_armor', 0.40, 0.10, 0.82);
+    }
   }
 
   playDismember(isDecap = false) {
@@ -357,6 +393,8 @@ class SoundEngine {
     return {
       unlocked: this.unlocked,
       muted: this.muted,
+      ctxState: this.ctx ? this.ctx.state : 'none',
+      activeVoices: this.activeVoices,
       musicKey: this.currentMusicKey,
       pendingMusicKey: this.pendingMusicKey,
       musicPaused: this.musicEl ? this.musicEl.paused : true,

@@ -163,11 +163,18 @@ const continueBtn = document.getElementById('continue-btn');
 // ============================================================
 // THREE.JS RENDERER & SCENE
 // ============================================================
+const isMobileViewport = () => Math.min(window.innerWidth, window.innerHeight) <= 520 || 'ontouchstart' in window;
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobileViewport() ? 1.5 : 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+
+canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); }, false);
+canvas.addEventListener('webglcontextrestored', () => {
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobileViewport() ? 1.5 : 2));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+}, false);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.34;
 
@@ -276,9 +283,7 @@ const bladeTipMarker = new THREE.Object3D();
 bladeBaseMarker.position.set(-0.22, 0, 0);
 bladeTipMarker.position.set(-1.44, 0, 0);
 
-const playerAura = new THREE.PointLight(0xd4e0ee, 3.6, 12, 1.4);
-playerAura.position.set(0, 1.3, 0.3);
-playerGroup.add(playerAura);
+// Merged into playerFillLight
 
 const player = {
   hp: 100,
@@ -721,11 +726,21 @@ function showAreaTitleCard(sector, title, sub, duration = 2.8) {
   areaCardTimer = duration;
 }
 
+function disposeEnemyRoot(root) {
+  if (!root) return;
+  root.traverse((o) => {
+    if (o.isSkinnedMesh && o.skeleton && o.skeleton.dispose) {
+      o.skeleton.dispose();
+    }
+  });
+  scene.remove(root);
+}
+
 function enterArea(areaNum) {
   currentArea = areaNum;
   areaWave = 1;
   clearProjectiles();
-  for (const e of enemies) scene.remove(e.root);
+  for (const e of enemies) disposeEnemyRoot(e.root);
   enemies.length = 0;
   gore.clearAll();
   lockedEnemy = null;
@@ -833,14 +848,17 @@ function clearProjectiles() {
   projectiles.length = 0;
 }
 
+const PROJ_GEO_ROCKET = new THREE.CylinderGeometry(0.08, 0.08, 0.72, 8);
+PROJ_GEO_ROCKET.rotateX(Math.PI / 2);
+const PROJ_GEO_SNIPER = new THREE.BoxGeometry(0.045, 0.045, 1.85);
+const PROJ_GEO_G11 = new THREE.BoxGeometry(0.06, 0.06, 0.75);
+const PROJ_MAT_ROCKET = new THREE.MeshBasicMaterial({ color: 0xd97a2b });
+const PROJ_MAT_SNIPER = new THREE.MeshBasicMaterial({ color: 0xff2233 });
+const PROJ_MAT_G11 = new THREE.MeshBasicMaterial({ color: 0xf2d99b });
+
 function spawnProjectile(origin, dir, isRocket, isSniper = false) {
-  const geo = isRocket
-    ? new THREE.CylinderGeometry(0.08, 0.08, 0.72, 8)
-    : isSniper
-      ? new THREE.BoxGeometry(0.045, 0.045, 1.85)
-      : new THREE.BoxGeometry(0.06, 0.06, 0.75);
-  if (isRocket) geo.rotateX(Math.PI / 2);
-  const mat = new THREE.MeshBasicMaterial({ color: isRocket ? 0xd97a2b : isSniper ? 0xff2233 : 0xf2d99b });
+  const geo = isRocket ? PROJ_GEO_ROCKET : isSniper ? PROJ_GEO_SNIPER : PROJ_GEO_G11;
+  const mat = isRocket ? PROJ_MAT_ROCKET : isSniper ? PROJ_MAT_SNIPER : PROJ_MAT_G11;
   const mesh = new THREE.Mesh(geo, mat);
   mesh.position.copy(origin);
   mesh.lookAt(origin.clone().add(dir));
@@ -1595,7 +1613,7 @@ function startNewRun(mode, startArea = 1) {
   else {
     endlessLockedArea = startArea || endlessLockedArea || 4;
     currentArea = endlessLockedArea;
-    for (const e of enemies) scene.remove(e.root);
+    for (const e of enemies) disposeEnemyRoot(e.root);
     enemies.length = 0; clearProjectiles(); gore.clearAll();
     areaManager.loadArea(currentArea);
     const sp = areaManager.getPlayerSpawn();
@@ -1699,6 +1717,17 @@ function updatePlayer(dt) {
   }
 
   // Check weapon supply crate pickups (Shell Railgun / Organic Rifle)
+  areaManager.collectDropsNear(player.pos, (drop) => {
+    if (drop.kind === 'hp') {
+      player.hp = Math.min(player.maxHp, player.hp + drop.amount);
+      spawnCallout(player.pos.clone().add(new THREE.Vector3(0, 1.8, 0)), '+' + drop.amount + ' HP', 'callout');
+    } else {
+      player.rage = Math.min(100, player.rage + drop.amount);
+      spawnCallout(player.pos.clone().add(new THREE.Vector3(0, 1.8, 0)), '+' + drop.amount + ' RAGE', 'callout');
+    }
+    sound.playCatch();
+  });
+
   for (const pk of areaManager.pickups) {
     if (pk.active && Math.hypot(player.pos.x - pk.x, player.pos.z - pk.z) < 2.2) {
       pk.active = false;
@@ -1714,8 +1743,6 @@ function updatePlayer(dt) {
   if (player.rageActive) {
     player.rageTimer -= dt;
     player.rage = Math.max(0, (player.rageTimer / 11.0) * 100);
-    playerAura.color.setHex(0xb82424);
-    playerAura.intensity = 7.5;
     swordTrail.setColors(0xe8a86b, 0x9c1e1e);
     player.rageFlameTick -= dt;
     if (player.rageFlameTick <= 0) {
@@ -1727,8 +1754,6 @@ function updatePlayer(dt) {
       screenFx.classList.remove('rage-active');
     }
   } else {
-    playerAura.color.setHex(0xb8c6d4);
-    playerAura.intensity = 2.2;
     swordTrail.setColors(0xdbe8f5, 0x6e859c);
   }
 
@@ -2024,6 +2049,18 @@ function checkAttackHitboxes(type, t) {
     player.attackHitSet.add(e);
     damageEnemy(e, spec.dmg, spec.kb, spec.launch, type, spec.heavy);
   }
+
+  // Hit breakable town objects (barrels, crates, carts, stalls, fences, clay pots) once per swing
+  if (!player.attackHitSet.has('_props')) {
+    player.attackHitSet.add('_props');
+    areaManager.hitBreakablesInArc(player.pos, fwd, spec.range + 0.35, spec.arc, spec.dmg, onPropBroken);
+  }
+}
+
+function onPropBroken(b) {
+  sound.playPropBreak(b.isClay ? 'clay' : b.kind);
+  particles.burstPropBreak(new THREE.Vector3(b.pos.x, 0.72, b.pos.z), b.isClay);
+  camTrauma = Math.min(1, camTrauma + (b.kind === 'stall' || b.kind === 'cart' ? 0.16 : 0.08));
 }
 
 function updateThrownSword(dt) {
@@ -2033,6 +2070,7 @@ function updateThrownSword(dt) {
     const step = 31 * dt;
     thrownSword.pos.addScaledVector(thrownSword.dir, step);
     thrownSword.distTraveled += step;
+    areaManager.hitBreakablesInRadius(thrownSword.pos, 2.2, 42, onPropBroken);
     for (const e of enemies) {
       if (e.state === 'dead' || thrownSword.hitSet.has(e)) continue;
       if (Math.hypot(e.pos.x - thrownSword.pos.x, e.pos.z - thrownSword.pos.z) < 2.4) {
@@ -2105,6 +2143,14 @@ function updateEnemies(dt) {
       continue;
     }
 
+    const flatDistPre = Math.hypot(player.pos.x - e.pos.x, player.pos.z - e.pos.z);
+    if (!e.aggroed && flatDistPre > 36) {
+      if (e.root.visible) e.root.visible = false;
+      aliveCount++;
+      continue;
+    }
+    if (!e.root.visible) e.root.visible = true;
+
     e.mixer.update(dt);
     updateLiveEnemyPhysics(e, dt);
     gore.enforceSeveredBones(e);
@@ -2151,6 +2197,9 @@ function updateEnemies(dt) {
 
     e.pos.x += e.vel.x * dt;
     e.pos.z += e.vel.z * dt;
+    if (e.pos.y > 0.25 || (e.vel.x * e.vel.x + e.vel.z * e.vel.z) > 28) {
+      areaManager.hitBreakablesInRadius(e.pos, 1.35, 42, onPropBroken);
+    }
     const damp = e.pos.y > 0.1 ? 0.35 : 0.04;
     e.vel.x *= Math.pow(damp, dt); e.vel.z *= Math.pow(damp, dt);
 
@@ -2264,6 +2313,19 @@ function updateEnemies(dt) {
     e.root.rotation.y = e.yaw;
   }
 
+  // Keep at most 8 settled corpses in the scene so long fights / Endless stay 60-120 fps
+  let settledDead = 0;
+  for (let i = enemies.length - 1; i >= 0; i--) {
+    const e = enemies[i];
+    if (e.state === 'dead' && e.phys && e.phys.ragdoll && e.phys.ragdoll.settled) {
+      settledDead++;
+      if (settledDead > 8) {
+        disposeEnemyRoot(e.root);
+        enemies.splice(i, 1);
+      }
+    }
+  }
+
   enemiesLeftEl.textContent = `${aliveCount} ${aliveCount === 1 ? 'HOSTILE' : 'HOSTILES'}`;
 
   if (activeBoss) {
@@ -2301,7 +2363,7 @@ function updateCamera(dt) {
     if (lockedEnemy.state === 'dead') lockedEnemy = null;
     else {
       const dx = lockedEnemy.pos.x - player.pos.x, dz = lockedEnemy.pos.z - player.pos.z;
-      camYaw = lerpAngle(camYaw, Math.atan2(-dx, -dz), Math.min(1, dt * 6.5));
+      camYaw = lerpAngle(camYaw, Math.atan2(-dx, -dz), 1 - Math.exp(-6.5 * dt));
     }
   }
   const isLandMob = window.innerHeight <= 500 && window.innerWidth > window.innerHeight;
@@ -2309,7 +2371,7 @@ function updateCamera(dt) {
   const dist = player.rageActive ? baseDist + 0.7 : baseDist;
   const targetLook = player.pos.clone().add(new THREE.Vector3(0, 1.15, 0));
   if (lockedEnemy) targetLook.lerp(lockedEnemy.pos.clone().add(new THREE.Vector3(0, 1.25, 0)), 0.28);
-  camTarget.lerp(targetLook, Math.min(1, dt * 11));
+  camTarget.lerp(targetLook, 1 - Math.exp(-11 * dt));
 
   const horiz = Math.cos(camPitch) * dist;
   let desiredPos = new THREE.Vector3(
@@ -2330,7 +2392,7 @@ function updateCamera(dt) {
     desiredPos.y += (Math.random() - 0.5) * sh;
     desiredPos.z += (Math.random() - 0.5) * sh;
   }
-  camera.position.lerp(desiredPos, Math.min(1, dt * 14));
+  camera.position.lerp(desiredPos, 1 - Math.exp(-14 * dt));
   camera.lookAt(camTarget);
 
   if (lockedEnemy && gameMode === 'playing') {
@@ -2434,26 +2496,64 @@ function lerpAngle(a, b, t) {
 const baseWorldPos = new THREE.Vector3();
 const tipWorldPos = new THREE.Vector3();
 let lastTime = performance.now();
+let perfVisible = new URLSearchParams(window.location.search).get('perf') === '1';
+let perfEl = null;
+let perfFrames = 0;
+let perfAccum = 0;
+let perfFps = 60;
+let perfAvgMs = 16.6;
+
+function ensurePerfEl() {
+  if (perfEl) return perfEl;
+  perfEl = document.createElement('div');
+  perfEl.id = 'perf-readout';
+  perfEl.style.cssText = 'position:fixed;top:6px;left:6px;z-index:9999;padding:3px 7px;background:rgba(10,12,16,0.72);color:#9ef5a8;font:600 11px/1.3 monospace;border-radius:4px;pointer-events:none;display:none;';
+  document.body.appendChild(perfEl);
+  return perfEl;
+}
+if (perfVisible) ensurePerfEl().style.display = 'block';
+
+// Reset frame clock cleanly when returning from iOS Safari backgrounding / app switch
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) lastTime = performance.now();
+});
+window.addEventListener('pageshow', () => {
+  lastTime = performance.now();
+});
 
 function animate(now) {
   requestAnimationFrame(animate);
-  const rawDt = Math.min(0.05, (now - lastTime) / 1000);
+  const deltaMs = Math.max(0.1, now - lastTime);
+  const rawDt = Math.min(0.05, deltaMs / 1000);
   lastTime = now;
+
+  perfFrames++;
+  perfAccum += deltaMs;
+  if (perfAccum >= 400) {
+    perfAvgMs = perfAccum / perfFrames;
+    perfFps = 1000 / perfAvgMs;
+    if (perfVisible) {
+      const el = ensurePerfEl();
+      el.style.display = 'block';
+      el.textContent = `${perfFps.toFixed(0)} FPS (${perfAvgMs.toFixed(1)}ms) | DC:${renderer.info.render.calls} TRI:${(renderer.info.render.triangles/1000).toFixed(1)}k`;
+    }
+    perfFrames = 0;
+    perfAccum = 0;
+  }
 
   if (hitstopTimer > 0) { hitstopTimer -= rawDt; renderer.render(scene, camera); return; }
   if (slowMoTimer > 0) { slowMoTimer -= rawDt; timeScale = 0.25; }
-  else timeScale = THREE.MathUtils.lerp(timeScale, 1.0, rawDt * 10);
+  else timeScale = THREE.MathUtils.lerp(timeScale, 1.0, 1 - Math.exp(-10 * rawDt));
 
   const dt = rawDt * timeScale;
   elapsed += dt;
 
   if (gameMode === 'paused') {
-    // Freeze simulation cleanly behind frosted pause menu!
     renderer.render(scene, camera);
     return;
   }
 
-  areaManager.update(dt, elapsed);
+  areaManager.update(dt, elapsed, gameMode === 'playing' ? player.pos : null);
   if (wolfMixer) wolfMixer.update(dt);
   if (wolfAnimator && gameMode === 'playing') {
     let lookOffset = 0;
@@ -2490,10 +2590,11 @@ function animate(now) {
   }
 
   if (gameMode === 'playing') {
-    menuKeyLight.intensity = 0;
-    menuCrimsonRim.intensity = 0;
+    menuKeyLight.visible = false;
+    menuCrimsonRim.visible = false;
     playerFillLight.intensity = 7.2;
     playerFillLight.position.set(player.pos.x + 1.2, player.pos.y + 3.4, player.pos.z + 2.4);
+    areaManager.updateShadowFocus(player.pos);
 
     updatePlayer(dt);
     updateThrownSword(dt);
@@ -2509,10 +2610,12 @@ function animate(now) {
     if (swordMesh) {
       bladeBaseMarker.getWorldPosition(baseWorldPos);
       bladeTipMarker.getWorldPosition(tipWorldPos);
-      swordTrail.update(baseWorldPos, tipWorldPos, Boolean(player.attackType && player.attackType !== 'feral') || thrownSword.state !== 'held');
+      swordTrail.update(baseWorldPos, tipWorldPos, Boolean(player.attackType && player.attackType !== 'feral') || thrownSword.state !== 'held', dt);
     }
   } else {
     // LIVE 3D HERO SHOWCASE STAGE (Nushi's Armored Wolf + Greatsword posed on right-center!)
+    menuKeyLight.visible = true;
+    menuCrimsonRim.visible = true;
     playerFillLight.intensity = 3.5;
     menuKeyLight.intensity = 28;
     menuCrimsonRim.intensity = 20;
@@ -2540,7 +2643,7 @@ function animate(now) {
     playerFillLight.position.set(1.8, 2.6, 7.2);
   }
 
-  gore.update(dt, ARENA_RADIUS);
+  gore.update(dt, areaManager.isLinear ? 0 : ARENA_RADIUS);
   particles.update(dt);
   floatingText.update(rawDt, camera);
   renderer.render(scene, camera);
@@ -2549,12 +2652,44 @@ function animate(now) {
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobileViewport() ? 1.5 : 2));
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
 // Verification hook for headless browser screenshots
 window.__WOLF_DEBUG__ = {
   isReady: () => gameMode !== 'loading',
+  togglePerf: (show) => {
+    perfVisible = show !== undefined ? Boolean(show) : !perfVisible;
+    ensurePerfEl().style.display = perfVisible ? 'block' : 'none';
+    return perfVisible;
+  },
+  getPerfStats: () => {
+    let pointLights = 0;
+    let shadowCasters = 0;
+    let meshes = 0;
+    scene.traverse((o) => {
+      if (o.isPointLight && o.visible && o.intensity > 0) pointLights++;
+      if (o.isMesh && o.visible) {
+        meshes++;
+        if (o.castShadow) shadowCasters++;
+      }
+    });
+    return {
+      fps: +perfFps.toFixed(1),
+      avgMs: +perfAvgMs.toFixed(2),
+      calls: renderer.info.render.calls,
+      triangles: renderer.info.render.triangles,
+      geometries: renderer.info.memory.geometries,
+      textures: renderer.info.memory.textures,
+      programs: renderer.info.programs ? renderer.info.programs.length : 0,
+      pixelRatio: renderer.getPixelRatio(),
+      pointLights,
+      shadowCasters,
+      visibleMeshes: meshes,
+    };
+  },
+  getBreakablesDebug: () => areaManager.getBreakablesDebug(),
   startCampaign: () => startNewRun('campaign'),
   startEndless: () => startNewRun('endless'),
   jumpArea: (n) => {
@@ -2569,7 +2704,7 @@ window.__WOLF_DEBUG__ = {
   getCurrentArea: () => currentArea,
   getEndlessWave: () => endlessWave,
   advanceEndlessWave: () => {
-    for (const e of enemies) { e.state = 'dead'; scene.remove(e.root); }
+    for (const e of enemies) { e.state = 'dead'; disposeEnemyRoot(e.root); }
     enemies.length = 0;
     endlessWave++;
     spawnCurrentWave();
