@@ -5,9 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="icon" href="data:," />
   <title>WOLF SLAYER // Y2K Tactical Hack &amp; Slash</title>
-  <script type="module" crossorigin src="./js/index-1U2E-wHU.js"></script>
-  <link rel="stylesheet" crossorigin href="./js/index-B8bWLcG9.css">
+  <script type="module" crossorigin src="./js/index-CDVSw3tk.js"></script>
+  <link rel="stylesheet" crossorigin href="./js/index-D-OKyG9B.css">
 </head>
 <body>
   <canvas id="game-canvas"></canvas>
@@ -130,13 +131,14 @@
 
     <div id="controls-strip" class="controls-strip">
       <span><kbd>WASD</kbd> Move</span>
-      <span><kbd>LMB</kbd>/<kbd>J</kbd> Slash</span>
-      <span><kbd>RMB</kbd>/<kbd>K</kbd> Heavy / Exec</span>
-      <span><kbd>F</kbd> Execute</span>
-      <span><kbd>Space</kbd> Dash</span>
-      <span><kbd>E</kbd> Blade Throw</span>
-      <span><kbd>R</kbd> Wolf Rage</span>
-      <span><kbd>Tab</kbd> Lock-On</span>
+      <span><kbd>LMB</kbd>/<kbd>J</kbd> Attack</span>
+      <span><kbd>RMB</kbd>/<kbd>K</kbd> Heavy 3-Hit</span>
+      <span><kbd>L</kbd>/<kbd>V</kbd> Launch (Hold: Air)</span>
+      <span><kbd>Space</kbd> Jump</span>
+      <span><kbd>Shift</kbd> Dash</span>
+      <span><kbd>E</kbd> Throw</span>
+      <span><kbd>F</kbd> Exec</span>
+      <span><kbd>R</kbd> Rage</span>
       <span><kbd>Esc</kbd> Pause</span>
     </div>
   </div>
@@ -150,12 +152,14 @@
       </div>
     </div>
     <div class="touch-actions">
-      <button id="btn-light" class="t-btn t-primary" aria-label="Slash"><span>SLASH</span></button>
-      <button id="btn-heavy" class="t-btn t-heavy" aria-label="Heavy Sever"><span>HEAVY</span></button>
-      <button id="btn-dodge" class="t-btn t-dash" aria-label="Dash"><span>DASH</span></button>
-      <button id="btn-throw" class="t-btn t-throw" aria-label="Throw Blade"><span>THROW</span></button>
-      <button id="btn-rage"  class="t-btn t-rage" aria-label="Wolf Rage"><span>RAGE</span></button>
-      <button id="btn-lock"  class="t-btn t-lock" aria-label="Lock On"><span>LOCK</span></button>
+      <button id="btn-light"  class="t-btn t-primary" aria-label="Basic Attack"><span>ATTACK</span></button>
+      <button id="btn-heavy"  class="t-btn t-heavy"   aria-label="Heavy 3-Hit Combo"><span>HEAVY</span></button>
+      <button id="btn-launch" class="t-btn t-launch"  aria-label="Launch (Hold to Follow Up)"><span>LAUNCH</span></button>
+      <button id="btn-jump"   class="t-btn t-jump"    aria-label="Jump"><span>JUMP</span></button>
+      <button id="btn-dodge"  class="t-btn t-dash"    aria-label="Dash"><span>DASH</span></button>
+      <button id="btn-throw"  class="t-btn t-throw"   aria-label="Throw Blade"><span>THROW</span></button>
+      <button id="btn-rage"   class="t-btn t-rage"    aria-label="Wolf Rage"><span>RAGE</span></button>
+      <button id="btn-lock"   class="t-btn t-lock"    aria-label="Lock On"><span>LOCK</span></button>
     </div>
   </div>
 
@@ -223,7 +227,7 @@
             <span class="rail-num">03</span>
             <span class="rail-copy">
               <strong>SLAYER ENDLESS</strong>
-              <small>ESCALATING WAVES // ALL HOSTILE DIVISIONS</small>
+              <small>PICK A MAP &amp; STAY LOCKED // NONSTOP ESCALATING WAVES</small>
             </span>
             <span class="rail-chevron">&rsaquo;</span>
           </button>
@@ -272,7 +276,7 @@
 
     <main class="level-stage-body">
       <div class="level-hero-header">
-        <div class="y2k-eyebrow">OPERATION WOLF SLAYER // 4 DEPLOYMENTS</div>
+        <div class="y2k-eyebrow">OPERATION WOLF SLAYER // 5 DEPLOYMENTS</div>
         <h2 class="chrome-title compact">
           <span class="chrome-word">MISSION</span>
           <span class="crimson-word">SELECT</span>
@@ -281,7 +285,19 @@
       </div>
 
       <div class="sector-deck">
-        <button class="sector-card selected" data-level="1" data-tint="forest">
+        <button class="sector-card selected" data-level="4" data-tint="town">
+          <div class="sector-chrome-edge"></div>
+          <div class="sector-top">
+            <span class="sector-id">STAGE 01</span>
+            <span class="threat-pill severe">NEW ARENA</span>
+          </div>
+          <div class="sector-title">BURNING TOWN</div>
+          <p class="sector-desc">Linear blazing village street with ambushes leading out into the dark forest.</p>
+          <div class="sector-meta">NINJAS &bull; GUARDS &bull; SNIPERS &bull; HOUNDS</div>
+          <div class="sector-cta"><span>DEPLOY</span><span>&rsaquo;</span></div>
+        </button>
+
+        <button class="sector-card" data-level="1" data-tint="forest">
           <div class="sector-chrome-edge"></div>
           <div class="sector-top">
             <span class="sector-id">SECTOR 01</span>
@@ -324,7 +340,7 @@
             <span class="threat-pill critical">SURVIVAL</span>
           </div>
           <div class="sector-title">SLAYER ENDLESS</div>
-          <p class="sector-desc">Nonstop escalating waves cycling all three sectors. Bodies &amp; blood remain.</p>
+          <p class="sector-desc">Pick any arena and stay locked on that map through nonstop escalating waves.</p>
           <div class="sector-meta">ALL UNITS + ELITE REAPERS</div>
           <div class="sector-cta"><span>INITIATE</span><span>&rsaquo;</span></div>
         </button>
@@ -334,6 +350,93 @@
     <footer class="console-bottombar">
       <div class="bottom-hints">
         <span>SELECT A SECTOR TO DEPLOY IMMEDIATELY</span>
+      </div>
+      <div class="bottom-brand">ESC // RETURN</div>
+    </footer>
+  </div>
+
+
+  <!-- ======================================================== -->
+  <!-- FULL-SCREEN SLAYER ENDLESS MAP PICKER                    -->
+  <!-- ======================================================== -->
+  <div id="endless-select-overlay" class="screen-stage hidden">
+    <div class="stage-vignette level-vignette"></div>
+    <div class="chrome-scanlines"></div>
+
+    <header class="console-topbar">
+      <div class="topbar-left">
+        <span class="pulse-dot"></span>
+        <span>SLAYER ENDLESS // LOCK ARENA SELECTION</span>
+      </div>
+      <div class="topbar-right">
+        <button id="endless-back-btn" class="chrome-back-btn">&lsaquo; BACK TO MENU</button>
+      </div>
+    </header>
+
+    <main class="level-stage-body">
+      <div class="level-hero-header">
+        <div class="y2k-eyebrow">PROTOCOL &infin; // STAY ON CHOSEN MAP</div>
+        <h2 class="chrome-title compact">
+          <span class="chrome-word">ENDLESS</span>
+          <span class="crimson-word">MAP PICKER</span>
+        </h2>
+        <div class="katana-slash-bar short"></div>
+      </div>
+
+      <div class="sector-deck">
+        <button class="sector-card endless-map-card selected" data-endless-area="4" data-tint="town">
+          <div class="sector-chrome-edge"></div>
+          <div class="sector-top">
+            <span class="sector-id">MAP 01</span>
+            <span class="threat-pill severe">LOCKED MAP</span>
+          </div>
+          <div class="sector-title">BURNING TOWN</div>
+          <p class="sector-desc">Fight endless waves through the blazing village road and forest exit.</p>
+          <div class="sector-meta">LINEAR TOWN &bull; FOREST CLEARING</div>
+          <div class="sector-cta"><span>START ENDLESS</span><span>&rsaquo;</span></div>
+        </button>
+
+        <button class="sector-card endless-map-card" data-endless-area="1" data-tint="forest">
+          <div class="sector-chrome-edge"></div>
+          <div class="sector-top">
+            <span class="sector-id">MAP 02</span>
+            <span class="threat-pill high">LOCKED MAP</span>
+          </div>
+          <div class="sector-title">MISTWOOD FOREST</div>
+          <p class="sector-desc">Hold the rain-slicked nocturnal woodland arena through endless waves.</p>
+          <div class="sector-meta">OPEN FOREST ARENA</div>
+          <div class="sector-cta"><span>START ENDLESS</span><span>&rsaquo;</span></div>
+        </button>
+
+        <button class="sector-card endless-map-card" data-endless-area="2" data-tint="base">
+          <div class="sector-chrome-edge"></div>
+          <div class="sector-top">
+            <span class="sector-id">MAP 03</span>
+            <span class="threat-pill severe">LOCKED MAP</span>
+          </div>
+          <div class="sector-title">MILITARY BASE</div>
+          <p class="sector-desc">Endless assault under harsh sodium floodlights on the concrete tarmac.</p>
+          <div class="sector-meta">FORTIFIED COMPOUND</div>
+          <div class="sector-cta"><span>START ENDLESS</span><span>&rsaquo;</span></div>
+        </button>
+
+        <button class="sector-card endless-map-card boss-sector" data-endless-area="3" data-tint="reaper">
+          <div class="sector-chrome-edge"></div>
+          <div class="sector-top">
+            <span class="sector-id">MAP 04</span>
+            <span class="threat-pill critical">LOCKED MAP</span>
+          </div>
+          <div class="sector-title">INNER SANCTUM</div>
+          <p class="sector-desc">Survive endless elite waves inside Reaper's black citadel helipad.</p>
+          <div class="sector-meta">SANCTUM CITADEL</div>
+          <div class="sector-cta"><span>START ENDLESS</span><span>&rsaquo;</span></div>
+        </button>
+      </div>
+    </main>
+
+    <footer class="console-bottombar">
+      <div class="bottom-hints">
+        <span>CHOSEN MAP STAYS LOCKED FOR THE ENTIRE ENDLESS RUN</span>
       </div>
       <div class="bottom-brand">ESC // RETURN</div>
     </footer>
@@ -421,10 +524,21 @@
             <span id="pause-dmg-nums-pill" class="setting-pill on">SHOWN</span>
           </button>
 
-          <button id="pause-menu-btn" class="rail-item danger">
+          <button id="pause-notifs-btn" class="rail-item" type="button">
             <span class="rail-glow"></span>
             <span class="rail-diamond"></span>
             <span class="rail-num">06</span>
+            <span class="rail-copy">
+              <strong>TEXT NOTIFICATIONS</strong>
+              <small>SHOW OR HIDE IN-GAME CALLOUTS &amp; BANNERS</small>
+            </span>
+            <span id="pause-notifs-pill" class="setting-pill off">OFF</span>
+          </button>
+
+          <button id="pause-menu-btn" class="rail-item danger">
+            <span class="rail-glow"></span>
+            <span class="rail-diamond"></span>
+            <span class="rail-num">07</span>
             <span class="rail-copy">
               <strong>EXIT TO MAIN MENU</strong>
               <small>ABORT CURRENT DEPLOYMENT</small>
@@ -475,14 +589,16 @@
           <h3>DESKTOP CONTROLS</h3>
           <div class="brief-list">
             <div><kbd>WASD</kbd><span>Move Dire Wolf</span></div>
-            <div><kbd>LMB</kbd> / <kbd>J</kbd><span>4-Hit Greatsword Combo</span></div>
-            <div><kbd>RMB</kbd> / <kbd>K</kbd><span>Heavy Slash &amp; Limb Sever</span></div>
-            <div><kbd>Space</kbd> / <kbd>Shift</kbd><span>Shadow Dash (i-Frames)</span></div>
+            <div><kbd>LMB</kbd> / <kbd>J</kbd><span>Basic Attack (4-Hit / Air Slash)</span></div>
+            <div><kbd>RMB</kbd> / <kbd>K</kbd><span>Heavy 3-Hit Combo (Slam &rarr; Uppercut &rarr; 360&deg;)</span></div>
+            <div><kbd>L</kbd> / <kbd>V</kbd><span>Launch Enemy (Hold to Launch Up With Them)</span></div>
+            <div><kbd>Space</kbd><span>Jump (Gravity &amp; Aerial Follow-Up)</span></div>
+            <div><kbd>Shift</kbd> / <kbd>C</kbd><span>Shadow Dash (i-Frames)</span></div>
             <div><kbd>E</kbd><span>Throw / Recall Greatsword</span></div>
-            <div><kbd>F</kbd> / <kbd>RMB</kbd><span>Execute Low-HP Target (Armed / Unarmed)</span></div>
+            <div><kbd>F</kbd><span>Execute Low-HP Target</span></div>
             <div><kbd>R</kbd><span>Activate Wolf Rage (100%)</span></div>
             <div><kbd>Tab</kbd> / <kbd>Q</kbd><span>Target Lock-On</span></div>
-            <div><kbd>Esc</kbd><span>Pause Menu</span></div>
+            <div><kbd>Esc</kbd><span>Pause Menu &amp; Settings</span></div>
           </div>
         </section>
 
@@ -491,10 +607,12 @@
           <div class="brief-list">
             <div><strong>LEFT STICK</strong><span>360&deg; Analog Movement</span></div>
             <div><strong>DRAG SCREEN</strong><span>Smooth Camera Orbit</span></div>
-            <div><strong>SLASH</strong><span>Fluid 4-Hit Sword Combo</span></div>
-            <div><strong>HEAVY / SLASH</strong><span>Context Execute on Low-HP Targets</span></div>
-            <div><strong>DASH / LOCK</strong><span>Evade &amp; Snap-Target</span></div>
-            <div><strong>THROW / RAGE</strong><span>Boomerang Blade &amp; Bloodlust</span></div>
+            <div><strong>ATTACK</strong><span>Basic 4-Hit &amp; Aerial Slash</span></div>
+            <div><strong>HEAVY</strong><span>3-Hit Combo: Slam &rarr; Uppercut &rarr; 360&deg;</span></div>
+            <div><strong>LAUNCH</strong><span>Tap to Launch / Hold to Rise Up With Enemy</span></div>
+            <div><strong>JUMP</strong><span>Real Jump &amp; Air Combat</span></div>
+            <div><strong>DASH / THROW</strong><span>Evade &amp; Boomerang Blade</span></div>
+            <div><strong>RAGE / LOCK</strong><span>Wolf Rage &amp; Snap-Target</span></div>
           </div>
         </section>
       </div>
